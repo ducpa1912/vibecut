@@ -111,6 +111,25 @@ def models_dir(data_root: Path | str) -> Path:
     return data
 
 
+def custom_fill_model(data_root: Path | str) -> tuple[Path | None, str | None]:
+    """The user's fill model file and, when it is unusable, a plain reason."""
+    from duckcore import app_settings
+
+    folder = str(app_settings.load(data_root).get("fill_model_path") or "").strip()
+    if not folder:
+        return None, None
+    from . import custom
+
+    reason = custom.problem(folder)
+    if reason:
+        return None, reason
+    return custom.find_model(folder), None
+
+
+def custom_fill_path(data_root: Path | str) -> Path | None:
+    return custom_fill_model(data_root)[0]
+
+
 def seed_models(data_root: Path | str) -> None:
     """Copy the bundle's fill models into app data once, so packs share one folder."""
     override = os.environ.get("DUCK_FILL_MODELS") or os.environ.get("VIBECUT_FILL_MODELS")
@@ -382,7 +401,10 @@ def estimate_span(
     if not missing_model(method, directory):
         key = span_key(
             meta=meta, start=start, duration=duration, layers=layers,
-            method=method, model_stamp=method_stamp(method, directory, device),
+            method=method,
+            model_stamp=method_stamp(
+                method, directory, device, custom=custom_fill_path(data_root),
+            ),
             follow_motion=follow_motion,
         )
         output = Path(cache_dir) / f"{key}.mp4"
@@ -452,8 +474,12 @@ def _model_stamp(path: Path) -> str:
     return f"{path.name}:{stat.st_size}:{stat.st_mtime_ns}"
 
 
-def method_stamp(method: str, directory: Path | str, device: str = DEFAULT_DEVICE) -> str:
+def method_stamp(method: str, directory: Path | str, device: str = DEFAULT_DEVICE,
+                 custom: Path | None = None) -> str:
     """What identifies an engine's pixels: its model file, or OpenCV's version."""
+    if custom is not None:
+        # The user's file decides the pixels; the chip is its own business.
+        return f"{_model_stamp(Path(custom))}:custom"
     if device == "gpu" and method in GPU_MODEL_FILES:
         return f"{_model_stamp(model_path(method, Path(directory), 'gpu'))}:gpu"
     if method in CLASSIC_METHODS:
@@ -465,7 +491,8 @@ def method_stamp(method: str, directory: Path | str, device: str = DEFAULT_DEVIC
     return _model_stamp(model_path(method, Path(directory)))
 
 
-def model_signature(methods: Iterable[str], directory: Path | str) -> str:
+def model_signature(methods: Iterable[str], directory: Path | str,
+                    custom: Path | None = None) -> str:
     """A stable signature of the model files a render will read.
 
     The render's master cache key includes this, so replacing a checkpoint
@@ -479,7 +506,7 @@ def model_signature(methods: Iterable[str], directory: Path | str) -> str:
         if missing_model(method, directory):
             parts.append([method, "missing"])
         else:
-            parts.append([method, method_stamp(method, directory)])
+            parts.append([method, method_stamp(method, directory, custom=custom)])
             if method in KEYED_METHODS:
                 parts.append(["runs", LAMA_RUN_RULE])
     payload = {"version": VERSION, "models": parts, "text_mask": text_mask_enabled()}
@@ -562,6 +589,26 @@ def _filler(method: str, path: Path, device: str = DEFAULT_DEVICE):
                 raise FillError(
                     f"{METHOD_COPY[method]} fill needs the {package} package on this Mac."
                 ) from exc
+            _FILLERS[key] = filler
+        return filler
+
+
+def _custom_filler(path: Path):
+    """The user's model, loaded once. A bad file is a plain FillError."""
+    from . import custom
+
+    try:
+        stat = Path(path).stat()
+        key = ("custom", str(path), stat.st_size, stat.st_mtime_ns)
+    except OSError as exc:
+        raise FillError(f"Your fill model cannot be read: {exc}.") from exc
+    with _FILLERS_LOCK:
+        filler = _FILLERS.get(key)
+        if filler is None:
+            try:
+                filler = custom.open_filler(Path(path).parent)
+            except (ValueError, ImportError, OSError, RuntimeError) as exc:
+                raise FillError(f"Your fill model did not load: {exc}.") from exc
             _FILLERS[key] = filler
         return filler
 
@@ -1402,21 +1449,45 @@ def prepare_span(
         return None
 
     directory = models_dir(data_root)
-    device = chosen_device(method, device, directory)
-    problem = device_problem(method, directory, device)
-    if problem:
-        raise FillError(problem)
-    follow_motion = _follow_on(method, follow_motion)
-    path = model_path(method, directory, device)
+    custom_path, custom_reason = custom_fill_model(data_root)
+    if custom_reason:
+        LOGGER.warning("Your fill model is not usable: %s Using LaMa.", custom_reason)
+    custom_filler = None
+    custom_fallback = ""
+    if custom_path is not None:
+        # Load before the key: a file that cannot load must not own a clip.
+        try:
+            custom_filler = _custom_filler(custom_path)
+        except FillError as exc:
+            custom_fallback = str(exc)
+            LOGGER.warning("%s Using LaMa instead.", custom_fallback)
+            custom_path = None
+    if custom_path is not None:
+        device = DEFAULT_DEVICE
+        follow_motion = False
+        path = custom_path
+        stamp = method_stamp(method, directory, device, custom=custom_path)
+    else:
+        device = chosen_device(method, device, directory)
+        problem = device_problem(method, directory, device)
+        if problem:
+            raise FillError(problem)
+        follow_motion = _follow_on(method, follow_motion)
+        path = model_path(method, directory, device)
+        stamp = method_stamp(method, directory, device)
     key = span_key(
         meta=meta, start=start, duration=duration, layers=layers,
-        method=method, model_stamp=method_stamp(method, directory, device),
+        method=method, model_stamp=stamp,
         follow_motion=follow_motion,
     )
     cache_dir = Path(cache_dir)
     output = cache_dir / f"{key}.mp4"
     if output.is_file() and output.stat().st_size > 1024:
-        return {"path": str(output), "key": key, "cached": True, "method": method}
+        return {
+            "path": str(output), "key": key, "cached": True, "method": method,
+            "engine": "custom" if custom_path is not None else method,
+            "custom_fallback": custom_fallback,
+        }
     cache_dir.mkdir(parents=True, exist_ok=True)
     part = cache_dir / f".{key}.part.mp4"
     saved = counted = None
@@ -1457,7 +1528,8 @@ def prepare_span(
             on_replay(index + 1)
         if progress and index % 10 == 0:
             reused = f" · {saved.hits} saved fills reused" if saved is not None and saved.hits else ""
-            progress(min(1.0, (index + 1) / expected), f"{METHOD_COPY[method]} {index + 1}/{expected}{reused}")
+            label = "Your fill model" if custom_path is not None else METHOD_COPY[method]
+            progress(min(1.0, (index + 1) / expected), f"{label} {index + 1}/{expected}{reused}")
 
     # A cancel while another render holds the lock must not wait for it.
     _check_cancel(cancelled)
@@ -1471,7 +1543,9 @@ def prepare_span(
         # by a killed server.
         for stale in cache_dir.glob(".*.part.mp4"):
             stale.unlink(missing_ok=True)
-        if device == "gpu":
+        if custom_filler is not None:
+            filler = custom_filler
+        elif device == "gpu":
             filler = _GpuOrCpu(
                 lambda: _filler(method, path, "gpu"),
                 lambda: _filler(method, model_path(method, directory), DEFAULT_DEVICE),
@@ -1483,7 +1557,7 @@ def prepare_span(
             counted = _CountedFiller(filler, method)
             _prune_saved(_saved_folders(data_root, cache_dir / SAVED_DIR))
             saved = filler = _SavedFills(
-                counted, cache_dir / SAVED_DIR, method_stamp(method, directory, device),
+                counted, cache_dir / SAVED_DIR, stamp,
             )
             plan_for = lama_plan(layers, start=start, fps=fps, frames=len(rect_table))
         reader = _Reader(ffmpeg, source, start, duration, fps, width, height)
@@ -1536,7 +1610,7 @@ def prepare_span(
                 "fill span start=%.2f frames=%d runs=%d units=%.1f seconds=%.1f per_frame=%.2f reused=%d "
                 "engine=%s device=%s follow=%s",
                 start, written, counted.runs, counted.units, took, took / max(1, written), saved.hits,
-                method, device, follow_motion,
+                "custom" if custom_path is not None else method, device, follow_motion,
             )
         # A resumed clip spent little time on what it reused: not a speed to learn.
         if written >= RATE_MIN_FRAMES and not (saved is not None and saved.hits):
@@ -1558,5 +1632,9 @@ def prepare_span(
             _stop(writer.proc)
         _LOCK.release()
     if progress:
-        progress(1.0, f"{METHOD_COPY[method]} done")
-    return {"path": str(output), "key": key, "cached": False, "method": method}
+        progress(1.0, "Your fill model done" if custom_path is not None else f"{METHOD_COPY[method]} done")
+    return {
+        "path": str(output), "key": key, "cached": False, "method": method,
+        "engine": "custom" if custom_path is not None else method,
+        "custom_fallback": custom_fallback,
+    }

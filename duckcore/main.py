@@ -96,6 +96,7 @@ class SettingsPatch(BaseModel):
     translation_engine: str | None = None
     translation_model_path: str | None = None
     fill_device: str | None = None
+    fill_model_path: str | None = None
 
 
 class CuePatch(BaseModel):
