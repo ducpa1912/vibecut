@@ -5,7 +5,7 @@ The main PO edits this register before dispatch. Keep two rows. Put the detailed
 | Lane | PO | Feature / brief | Base | Reserved files | Lead session | Acceptance / state |
 |---|---|---|---|---|---|---|
 | A | Main PO, Claude Opus 5.5, Medium | Unassigned | — | — | — | Verifier accepted locally · [review](../verify-harness/review.md) |
-| B | Second PO, Codex Astra 6.2, Medium | REQ-20261201-01 plan: B0 → B1 → B2 → B3 → B4, then N0–N8 · [plan](../../plans/2026-12-01-editroom-next-and-native.md) | Set at dispatch | Set at dispatch (B0 list in the plan) | — | Planned · gated on lane B preflight |
+| B | Second PO, Codex Astra 6.2, Medium | REQ-20261201-01 one-take, two swarms · [handoff](lane-b-one-take.md) · swarm 1 B0→B4, swarm 2 N1→N7 | `0a5d648` | swarm 1 `ducksuite-lb-core` on `lb/b0-clip-scope`: `duckcore/**`, `static/duck/**`, `tests/**`, `scripts/` except `build-xcode-dev.sh` · swarm 2 `ducksuite-lb-native` on `lb/n1-native-shell`: `mac/DuckSuite/**`, `scripts/build-xcode-dev.sh` | pending preflight (two sessions) | Assigned · gated on preflight |
 
 ## Preflight and reservations
 
