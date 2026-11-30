@@ -6,7 +6,7 @@ Order follows `PLAN.md`. Reserve work in order, one independent loop per lane. E
 
 ## Now
 
-- [ ] REQ-20261127-01 · Verify exact Pstack command resolution and effective lead/worker model variants before either team starts. See docs/teams/two-po/operations.md.
+- [ ] REQ-20261127-01 · Verify Swarm dispatch, skill visibility (including macOS Design Guidelines), and effective High effort for a direct PO and child in each OpenCode lane. See docs/teams/two-po/operations.md.
 
 
 - Historical media outputs and scratch footage/projects were removed at the founder's request; retain analysis and recreate authorized scratch data for future measurements (`docs/MEDIA-CLEANUP.md`).

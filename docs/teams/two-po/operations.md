@@ -4,14 +4,14 @@ The main PO edits this register before dispatch. Keep two rows. Put the detailed
 
 | Lane | PO | Feature / brief | Base | Reserved files | Lead session | Acceptance / state |
 |---|---|---|---|---|---|---|
-| A | Main Codex, GPT-6.2 Astra, Medium | Unassigned | — | — | — | Verifier accepted locally · [review](../verify-harness/review.md) |
-| B | Second Codex, GPT-6.2 Astra, Medium | Unassigned | — | — | — | Setup only · gated |
+| A | Main PO, Claude Opus 5.5, Medium | Unassigned | — | — | — | Verifier accepted locally · [review](../verify-harness/review.md) |
+| B | Second PO, Codex Astra 6.2, Medium | Unassigned | — | — | — | Setup only · gated |
 
 ## Preflight and reservations
 
 1. Work in `/Users/happynghia/Public/Project/Code/drop_eval/ducksuite`. Verify with `pwd -P` and `git rev-parse --show-toplevel`. Main PO captures the integration base SHA, current branch, dirty and staged paths before reserving work. Preserve pre-existing changes, including untracked agent config. Keep the original checkout on `ducksuite`. Claude and both Codex POs work here. The main PO assigns each OpenCode lead a code-only worktree and a feature branch based on the recorded integration SHA. Record its actual path and branch in the lane register before dispatch.
 2. Reserve disjoint feature paths, including tests. Each lead edits only the assigned source files. The main PO records commits in the assigned worktree. Keep all environments, caches, scratch data, app bundles and packaging in the original checkout’s build directory. Lane scratch directories there are A and B under build/two-po, on ports 8831 and 8832. Share the existing toolchain. Do not copy a build folder into a worktree.
-3. In DuckSuite run `opencode models` and require exact entries `openai/gpt-6.2-sol` and `xingchi/gpt-6.1-sol`. Confirm high and max are selectable on the respective providers. Check the effective model AND effort for both Astra POs in their clients. Expect Medium. Resolve each named skill/command in the environment where it will run. Record its exact invocation, package/source and version or revision. Similar names do not satisfy this check.
+3. Verify the higher PO's model and Medium effort in its client. Verify the lane's exact OpenCode model, High effort and required skills in that session. The assignments and role prompts are in the [sprint workflow](../../../workflows/agent-sprint.md). Record effective settings and skill sources before assigning feature work.
 4. Bind service reads explicitly. The following safe probe prints only the directory. Plain API calls on this machine can resolve to the home directory. Verify the same directory on each actual session before sending project context. Never print provider configuration, request headers containing credentials or session transcripts into the register.
 
    ```sh
@@ -19,21 +19,11 @@ The main PO edits this register before dispatch. Keep two rows. Put the detailed
      python3 -c 'import json,sys; print(json.load(sys.stdin)["location"]["directory"])'
    ```
 
-5. Gate **feature dispatch** on all requested components. Once resolved, create two uniquely titled leads, one per lane, from their registered code worktrees using the build agent and `-m 'openai/gpt-6.2-sol#high'`. Use a short preflight-only message first. Confirm the directory and effective runtime model/effort from the lead and one probe child (`xingchi/gpt-6.1-sol#max`). Record session IDs and evidence before sending a feature brief. Independently confirm each team; a successful probe in A does not establish B’s settings. Resume by explicit ID only. Check the service state before sending; if a client disconnects, inspect that session before retrying. Never send a second prompt to a busy lead.
-
-## Two dispatch briefs
-
-**Lane A, main PO → lead A.** “You lead DuckSuite lane A. Use only the checkout, base, files and acceptance checks in register A. Edit in your assigned code worktree. Main PO runs integrated checks in the original folder. Use Grill Me for unresolved product decisions. Use Pstack Swarm to fan out independent investigations, tests and disjoint implementation to XingChi GPT-6.1 Sol at Max. Give each child a written scope and relevant skill. Record session, effective model/effort, files and result. Return evidence to the main PO. No Git writes.”
-
-**Lane B, second PO → lead B.** “You lead DuckSuite lane B. Use only register B’s feature and files at its pinned base. Edit in your assigned code worktree. Main PO runs integrated checks in the original folder. Follow the same Grill Me, Pstack Swarm, model verification and reviewer gates as A. Report to the second PO, who hands the candidate to the main PO. Request a changed reservation before touching any shared file. No Git writes.”
-
-Both briefs inherit the founder-media, archive and app restrictions in AGENTS.md. Don’t dispatch footage, secrets or founder data to any model. Use the lane scratch core for tests. If a brief needs a founder check, specify the exact interaction and expected outcome.
+5. Keep one direct PO session per lane in the same OpenCode harness. Bind it to its assigned code worktree. Verify a Swarm child inherits that lane's model and effort. Record both session IDs and results before dispatch. Resume by explicit ID only. Check the service state on reconnect before resending work.
 
 ## Review and handoff
 
-- The lane PO settles intent and acceptance before coding. The lead runs **Pstack Thermo Nuclear Review** and **Review Agent** independently of the implementer. Each finding names a file, impact and reproduction. **Loop Me** routes it back to its owner for a fix, regression test and independent retest. A failed check holds publication. If the same failure returns twice, the lane PO revises the approach before another attempt.
-- Hand off the base SHA, reserved paths, actual changes, tests/results, open findings and founder-only checks. The main PO uses **Code Review** on the pinned-base diff for spec and standards; use **Impeccable** for rendered UI, interaction, keyboard access and layout. Claude may advise on escalations. The main PO records sign-off for the exact candidate SHA. Any change after sign-off needs verification again.
-- On launch failure record the missing capability and responsible PO. Resume the missing check only after configuration changes. No automatic provider, model, effort or skill substitutions.
+Astra gives final feature approval for Lane B. Claude owns integration and can return the candidate to Astra with the reason, evidence, required change and retest criteria. Assign one independent tester to all test review for the candidate. Follow the [agent sprint](../../../workflows/agent-sprint.md) for role assignments, revision requests and higher-PO review. Use the [acceptance workflow](../../../workflows/founder-handoff.md) for build evidence, independent acceptance and deferred founder checks. Keep footage, secrets, signed builds and the founder’s app container out of agent prompts. If a required capability is unavailable, record the gap on that lane before dispatch.
 
 ## Publish a single lane
 

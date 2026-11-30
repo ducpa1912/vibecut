@@ -12,7 +12,7 @@ purchase. Planning is closed — each lane takes one independent loop in build o
 
 ## Decisions in force
 
-- REQ-20261127-01 · “Workflow setup only.” Claude and both Astra POs use the original ducksuite checkout. OpenCode may edit code-only worktrees. Integration, tests, environments and packaging live in the original folder. The main PO owns Git and sign-off. Use the project verify skill for isolated browser evidence. Dispatch requires the exact OpenCode stack in docs/teams/two-po/operations.md.
+- REQ-20261127-01 · “Workflow setup only.” Claude Opus 5.5 (main PO) and Codex Astra 6.2 (second PO), both at Medium, use the original ducksuite checkout. OpenCode may edit code-only worktrees. Integration, tests, environments and packaging live in the original folder. Opus owns Git and integration. Astra gives final Lane B feature approval. One independent tester owns all test review for each candidate. Use the project verify skill for isolated browser evidence. Dispatch requires the exact OpenCode stack in docs/teams/two-po/operations.md.
 
 - Merge target is `ducksuite`. `main` has no common ancestor, lives in another worktree, never merged.
 - App Store, signing and TestFlight are paused by the founder. Do not start them.
