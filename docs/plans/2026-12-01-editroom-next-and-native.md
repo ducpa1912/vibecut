@@ -193,10 +193,12 @@ screen work goes native.
 
 ## N0 · Native decisions (founder)
 
-- [ ] SwiftUI with AppKit bridges (recommended), or AppKit only.
-- [ ] Freeze the web UI after B4 (recommended), or keep both.
-- [ ] Cutover screen by screen behind a flag (recommended).
-- [ ] XCUITest drives its own app instance (recommended).
+Decided 2026-12-01, founder: "Accept defaults".
+
+- [x] SwiftUI with AppKit bridges.
+- [x] The web UI is frozen after B4: from then on it gets fixes only, and new screen work goes native.
+- [x] Cutover is screen by screen, behind a flag.
+- [x] XCUITest drives its own app instance.
 
 ## N1–N8 · Native track
 

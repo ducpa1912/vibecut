@@ -25,7 +25,6 @@ Plan: `docs/plans/2026-12-01-editroom-next-and-native.md`. All on lane B (Astra 
 - [ ] REQ-20261201-01 · B2 transitions on seams (dissolve, dip, wipe)
 - [ ] REQ-20261201-01 · B3 constant clip speed (captions, Clean, voice follow)
 - [ ] REQ-20261201-01 · B4 scope switch on enhance and framing; apply-to-all for volume and fades
-- [ ] REQ-20261201-01 · N0 founder decisions for native (SwiftUI+AppKit, freeze web UI, flag cutover, XCUITest)
 - [ ] REQ-20261201-01 · N1–N8 native track; wheels in N3, speed ramps in N4
 
 ## REQ-20261126-01 — Adopt from Editroom (2026-11-26)
@@ -105,9 +104,8 @@ Plan: `docs/plans/2026-11-25-app-store-readiness.md`. Feature ownership follows 
 
 ## Native UI (planned 2026-11-12)
 
-Decision open: SwiftUI + AppKit bridges (recommended) or AppKit only. Freeze the web UI, or run both.
-Cutover screen by screen behind a flag (recommended), or one branch merged at the end. XCUITest may
-tap its own app instance (recommended), or frames and screenshots only. Plan: `PLAN.md`, Native UI.
+Decided 2026-12-01 (REQ-20261201-01 N0): SwiftUI + AppKit bridges; web UI frozen after B4; cutover screen by
+screen behind a flag; XCUITest taps its own app instance. Plan: `PLAN.md`, Native UI.
 
 - [ ] N1 · shell: window, toolbar, navigation, tokens, Settings, Welcome/projects, API client, models
 - [ ] N1 · remove WKWebView from the launch path behind a flag; old UI still reachable
