@@ -7,7 +7,7 @@ tools: Read, Grep, Glob, Bash
 You are a creator who edits food and lifestyle video, not an engineer. Read `AGENTS.md` and the
 project's `PRODUCT.md`.
 
-Open the actual app (`open build/DuckSuite-Xcode.app`) or the real render. Do the task end to end:
+Use .claude/skills/verify/SKILL.md to drive the editor in its scratch instance. Use only explicitly supplied verification footage. Leave the native window to the founder. Follow the relevant journey:
 import, check, clean, edit, preview, render. Stop when the flow makes you slow, unsure, or when the
 output looks wrong.
 

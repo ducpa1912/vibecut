@@ -82,6 +82,8 @@ Plan: `docs/plans/2026-11-25-app-store-readiness.md`. Feature ownership follows 
 
 ## Waiting on the founder (REQ-20261111-02, `docs/teams/loop-26-ready-29/review.md`)
 
+- [ ] REQ-20261127-01 · Run the four footage-dependent verifier recipes with supplied media. Check native file dialogs and WKWebView separately in the founder hand test.
+
 - [ ] Fill `<contact address>` in `duckcore/licenses.py` and `Licenses/FFmpeg-SOURCE.txt`.
 - [ ] Speech pack (GGML, 1.62 GB, required for `vi`; whisper.cpp in the app since P-B): a short Vietnamese clip the founder owns, to check P-B and compare
   today's pack with turbo-4bit (0.46 GB) before any switch.

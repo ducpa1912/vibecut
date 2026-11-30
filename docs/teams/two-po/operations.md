@@ -4,7 +4,7 @@ The main PO edits this register before dispatch. Keep two rows. Put the detailed
 
 | Lane | PO | Feature / brief | Base | Reserved files | Lead session | Acceptance / state |
 |---|---|---|---|---|---|---|
-| A | Main Codex, GPT-6.2 Astra, Medium | Unassigned | — | — | — | Setup only · gated |
+| A | Main Codex, GPT-6.2 Astra, Medium | Unassigned | — | — | — | Verifier accepted locally · [review](../verify-harness/review.md) |
 | B | Second Codex, GPT-6.2 Astra, Medium | Unassigned | — | — | — | Setup only · gated |
 
 ## Preflight and reservations
