@@ -5,7 +5,7 @@ The main PO edits this register before dispatch. Keep two rows. Put the detailed
 | Lane | PO | Feature / brief | Base | Reserved files | Lead session | Acceptance / state |
 |---|---|---|---|---|---|---|
 | A | Main PO, Claude Opus 5.5, Medium | Unassigned | — | — | — | Verifier accepted locally · [review](../verify-harness/review.md) |
-| B | Second PO, Codex Astra 6.2, Medium | Unassigned | — | — | — | Setup only · gated |
+| B | Second PO, Codex Astra 6.2, Medium | REQ-20261201-01 plan: B0 → B1 → B2 → B3 → B4, then N0–N8 · [plan](../../plans/2026-12-01-editroom-next-and-native.md) | Set at dispatch | Set at dispatch (B0 list in the plan) | — | Planned · gated on lane B preflight |
 
 ## Preflight and reservations
 

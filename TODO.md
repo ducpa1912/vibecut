@@ -16,6 +16,18 @@ Order follows `PLAN.md`. Reserve work in order, one independent loop per lane. E
 - [ ] Founder, by hand: `docs/teams/founder-test-2026-11-26.md` (P-B, P-D, P-E, T1, G1 render; 24 steps), then `docs/teams/founder-test-all.md` (loops 10–26, fix-02, fix-04;
   each step names its loop; includes story playback, the microphone and the three model slots).
 
+## REQ-20261201-01 — Clip or whole cut, the rest of Editroom, native Swift (2026-12-01)
+
+Plan: `docs/plans/2026-12-01-editroom-next-and-native.md`. All on lane B (Astra approves; Claude integrates). Gated on lane B preflight (REQ-20261127-01).
+
+- [ ] REQ-20261201-01 · B0 scope model (`clips[i].overrides`, `resolve`) + per-clip grade + This clip / Whole cut switch
+- [ ] REQ-20261201-01 · B1 loudness target on export (two-pass loudnorm, report before/after)
+- [ ] REQ-20261201-01 · B2 transitions on seams (dissolve, dip, wipe)
+- [ ] REQ-20261201-01 · B3 constant clip speed (captions, Clean, voice follow)
+- [ ] REQ-20261201-01 · B4 scope switch on enhance and framing; apply-to-all for volume and fades
+- [ ] REQ-20261201-01 · N0 founder decisions for native (SwiftUI+AppKit, freeze web UI, flag cutover, XCUITest)
+- [ ] REQ-20261201-01 · N1–N8 native track; wheels in N3, speed ramps in N4
+
 ## REQ-20261126-01 — Adopt from Editroom (2026-11-26)
 
 Plan: `docs/plans/2026-11-26-editroom-adoption.md`. Order after P-B: P-D (+W1) → P-E → G1 → T1.
