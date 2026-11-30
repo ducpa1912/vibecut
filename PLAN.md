@@ -162,8 +162,9 @@ Rules:
 - Crop geometry is computed once in Swift and the same numbers go to ffmpeg. No CSS crop.
 - Hard parts: the timeline (AppKit drawing at 16x), clip-boundary frame accuracy, SwiftUI text
   layout replacing CSS line rules, and two UIs while migrating.
-- Feature freeze on the web UI is recommended while N1–N8 run; open decisions are listed in
-  `TODO.md` under **Native UI**.
+- Decided 2026-12-01 (REQ-20261201-01 N0): SwiftUI + AppKit bridges, web UI frozen after B4, cutover
+  screen by screen behind a flag, XCUITest drives its own app instance. Order and additions (wheels in N3,
+  speed ramps in N4): `docs/plans/2026-12-01-editroom-next-and-native.md`.
 
 ## Not in this plan
 
