@@ -8,6 +8,36 @@ The founder initiates a step. Each machine has a senior Codex PO on GPT-6.2 Astr
 
 ## Deliver one change
 
+**Founder-approved Intel continuation rule.** Once the
+PO accepts a scoped work unit, worker completion triggers the next assignment.
+The dispatcher stays responsible through reproduction, fix and independent
+retest. It hands off before the shared turn limit. Do not restart idle workers
+on a timer. Stop when no authorized work remains, a product decision is
+required, or only founder or hardware evidence can advance the item.
+
+| Role | Assignment and handoff |
+|---|---|
+| Intel senior PO | Order the findings, authorize exact scope, resolve product questions and sign off the combined tested revision. |
+| Dispatcher | Use swarm for independent assignments. Reserve files, track workers and hand evidence to the next owner. |
+| Dev lead | Own the fix. Delegate disjoint files to implementation workers only when useful. Serialize overlapping controller edits. Run deslop before submission. |
+| QA | Define expected behavior and regression scenarios independently of the implementation. |
+| Tester | Execute reproduction on the base and retest the candidate; return commands, observations, failures and skips. |
+| QC reviewer | Inspect the diff, runtime pins and test evidence against the brief. Return specific rework or co-sign the exact candidate. Never approve one's own change. |
+
+For the next unit, the reproduced keyboard-focus failure can enter repair;
+the three static findings enter reproduction. These can run in parallel.
+Run Phase 5 past its former stopping point after the focus fix. Founder
+real-media acceptance and permission to push remain separate gates.
+
+After senior PO sign-off, assign a fresh senior developer a behavior-preserving
+`deslop` pass on the signed-off diff. A no-change verdict closes that sprint.
+If the diff changes, independent QA and QC retest and review the revised
+candidate and the PO signs off again before integration.
+
+**XingChi session handoff.** The founder reports a 100-turn conversation budget shared with forks and subagents. Checkpoint after each work unit, leaving room for closeout. At the end of each run the lane owner updates `docs/classic/todo.md` with the next action, owner and blockers, and `docs/classic/memory.md` with branch, base/candidate SHAs, evidence, missing checks and outstanding worker IDs. Workers report to the owner rather than writing those files concurrently. Keep each machine's observations labelled.
+
+To continue, start a new **root** dispatcher session in the existing worktree, with XingChi GPT-6.1 Sol at High. Do not continue or fork the old session or dispatch its replacement as a child. Read the handoff and check `HEAD`, the working tree and outstanding assignments before reserving files. Do not repeat active work. A fresh PO likewise starts as a root on its specified PO model.
+
 1. The senior PO owns the brief, product decisions and documentation. Use loop-me for the recurring workflow, grilling for unresolved decisions, Impeccable for rendered UI and design guidance, and technical-writing for handoffs. Define what the user will do and what evidence will prove it.
 2. Each senior PO opens one OpenCode dispatcher session scoped to that machine's checkout. Use XingChi GPT-6.1 Sol at High for dispatcher and workers. Verify model, effort, working directory and installed skills on each machine at setup. The dispatcher uses how to trace existing behavior and architect when a change crosses a module interface.
 3. The dispatcher uses swarm to assign a dev lead and independent reviewers. Give each call a concrete question, relevant skill, owned paths, base commit and expected output. Parallelize disjoint work. The dev lead uses poteto-mode to implement and deslop to remove needless code before review.

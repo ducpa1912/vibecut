@@ -1,5 +1,149 @@
 # Classic memory
 
+**Intel verification continuation, 2026-12-01.** Current root is
+`ses_dcfd454d5ffeg8s9e76Du2KVVy` on XingChi Sol High in the existing Intel
+checkout. Candidate remains `bf625938442df35deb7fcbc279a0837458b959ff`.
+All inherited workers were idle at pickup. Their terminal receipts are collected.
+The qualified default full suite passes with **2182 passed, 104 skipped, zero
+failures or errors**. The affected text-fill module separately passes 88 tests,
+with zero skips. The earlier corrected default suite had 2181 passes and one
+Torch/NumPy failure. QA independently reproduced that sole failure on exact base
+`5033b51b47e2e775d00443d34ce1b55836f4c63f`. Candidate QA passed 11 canonical
+regressions and three supplemental controls. Original QC reviewer
+`ses_dd005a77bffe4gUsgcpnOzadoD` returned **PASS** and co-signed the exact
+candidate in the qualified Intel environment. No candidate rework or worker
+result remains outstanding. The user authorized checkout-local dependency
+qualification and affected/full reruns, with no shared requirements changes.
+The root installed NumPy 1.26.4 and OpenCV Headless 4.11.0.86 in this checkout's
+real `.venv`. Torch 2.2.2 and ONNX Runtime 1.23.2 remain unchanged. `pip check`
+passes. Fresh independent tester `ses_dcfce8feaffehi32yLNe7GbCt8` completed the
+runtime smoke, affected module, and one default full-suite rerun. Both edition
+variables were unset; all 321 source/configuration hashes and package metadata
+stayed unchanged. No inherited execution was active at dispatch. The existing
+Phase 5 evidence covers all eight Source/Cut viewports. The full suite also
+passes Phase 5, all 11 regressions, and all six runtime-pin tests. The 104 skips
+remain unexecuted; 92 await real media and 12 await other prerequisites.
+Classic restarted on PID 59482; post-test home, health, and OpenAPI return 200,
+and served JS/CSS match the signed candidate. Exact candidate source, tests,
+and requirements still match Git. The next owner is the Intel senior PO for
+sign-off on the candidate. The dispatcher has completed the authorized batch.
+Rollover evidence is
+`/private/var/folders/y4/y1fd76qj20d9vyv85v_z06cr0000gn/T/opencode/classic-intel-rollover-ses_dcfd454d5ffeg8s9e76Du2KVVy`.
+The evidence entry point is `po-handoff.md` there. Final QC is recorded in
+`qc/final-verdict.md` and `qc/terminal-reconciliation.json` in the original batch
+directory. The client wait timed out, but the original QC session completed
+successfully and its actual terminal message and report were recovered.
+PO sign-off, founder real-media acceptance, M1 evidence, and shipping remain
+open. The fresh senior-developer deslop sprint remains queued until PO sign-off.
+No push, integration, new commit, or extra refactor occurred. This entry
+supersedes verification states in the historical checkpoints below.
+The shared checkpoint is
+`/Users/ducpa/code/vibecut-classic/.git/pstack/resume/2126c147-ca0e-4979-a616-4748a689aea6`.
+Its verified `intel-verification-evidence.tar.gz` preserves 176 evidence files
+outside temporary storage. The candidate and index remain unchanged.
+
+**Signed Intel candidate, 2026-12-01.** Dispatcher root
+`ses_dd007ae11ffeWvlx2H2yRD9QIH` created
+`bf625938442df35deb7fcbc279a0837458b959ff` on `codex/classic-intel`, based on
+`5033b51b47e2e775d00443d34ce1b55836f4c63f`. Signed regression commit
+`d9b9718` precedes the signed fix. The tracked signature verifier reports two
+signed commits, zero exceptions, and zero failures. The candidate contains
+only three product files and three new regression files. Inherited handoff
+documents remain unstaged. Independent QA passed all 11 canonical regressions
+and all three supplemental eligibility controls on the signed SHA, with zero
+failures or skips in either group. QC found no candidate issue, verified all
+78 committed runtime pins and both signatures, and is ready for the tester's
+terminal evidence. Exact-SHA Phase 5 now passes all eight Source/Cut viewport
+cases with unchanged source hashes. The corrected default-edition full suite
+is still running at this checkpoint.
+
+Independent QA evidence is
+`qa/candidate-bf625938442df35deb7fcbc279a0837458b959ff/report.md` in the batch
+directory. `qc/code-review.md` records the completed code review and its
+pending final co-sign. The tester has already passed product compilation,
+syntax checks for 36 static JavaScript files and the new MJS spec, signature
+verification, and both candidate and working-tree diff checks. These results
+are separate from the still-running full-suite run.
+
+The tester preserved an initial forced-Classic full-suite run with 2113 passed,
+69 failed, and 104 skipped. Its wrapper had imposed Classic on tests that cover
+the default all-edition rights and Voice Room behavior. It is not the default
+suite result. The tester is rerunning the complete suite with edition variables
+unset, retaining the first run and its failure index. Torch/NumPy bridge failure
+is recorded as the existing optional-runtime qualification gap. No package,
+product, test, or Git change was made for either test recovery.
+
+The dev lead's frozen submission passed 59 focused checks with zero skips,
+all eight Phase 5 viewport markers, and eight supplemental manual controls.
+The root reviewed the diff and confirmed that canonical QA tests still match
+the base reproduction hashes. Source editing keeps the existing cut APIs and
+saved-cut ownership; prepared review only fills an absent snapshot. Queue
+handling uses the existing Check decoder. Manual-only rendering uses the
+existing source-render helper and visible-layer eligibility; persistence
+continues to retain hidden layers.
+
+Classic now runs from the existing `.venv` on PID `56819`. Home, health, and
+OpenAPI returned 200 after restart. Served controller and workspace CSS bytes
+match the signed candidate. The first restart used shell Python without
+Uvicorn and exited. The root verified no remaining listener, then launched
+with the existing virtual environment. No dependency or source change was
+needed. Runtime and signature evidence are `live-runtime-candidate.json` and
+`signatures.log` in this batch's evidence directory. No push or founder media
+was used. Next ownership is independent verification, then Intel senior PO
+sign-off. The additional fresh senior-dev deslop sprint remains queued for
+the user's dispatch only after that sign-off.
+
+**Intel implementation dispatch, 2026-12-01.** Root
+`ses_dd007ae11ffeWvlx2H2yRD9QIH` owns the founder-approved repair batch from
+`5033b51b47e2e775d00443d34ce1b55836f4c63f` on `codex/classic-intel`.
+The founder authorized immediate implementation and continuation in this
+session. The dispatcher has reserved exact paths in
+`.audit/intel-20261201-implementation.todo.md`.
+Dev lead `ses_dd006443fffeVyGeV3ly8VCMde` owns the focus repair and exclusive
+controller edits after independent reproduction. QA
+`ses_dd00609f4ffeZ0sXR22UjY0nIR` owns executable reproduction of findings
+02-04. Tester `ses_dd005d3b2ffe9c10DYH0dwO4RS` owns Phase 5 and candidate
+execution. QC `ses_dd005a77bffe4gUsgcpnOzadoD` owns independent review.
+All workers use the verified `xingchi-sol/gpt-6.1-sol#high` model.
+The three inherited document edits are preserved. No push or founder media
+is authorized. A fresh senior developer's additional deslop sprint remains
+queued until senior PO sign-off.
+
+The focus work unit has executable before/after evidence in
+`/private/var/folders/y4/y1fd76qj20d9vyv85v_z06cr0000gn/T/opencode/classic-intel-implementation-ses_dd007ae11ffeWvlx2H2yRD9QIH/dev/report.md`.
+The selected keyboard bar changed from `none/0px` to `solid/2px`; pointer
+selection styling stayed identical. The dev lead added three CSS lines and
+left controller and backend unchanged for independent reproduction. The
+tester owns the Phase 5 continuation run. QC's independent criteria are in
+the adjacent `qc/review-criteria.md`; its initial check matched all 78 runtime
+manifest hashes and verified the base signature. Neither result is final
+candidate sign-off.
+
+QA completed executable reproduction of 02-04 against unchanged controller
+and backend hashes at the base. The combined run returned eight predicted
+failures, three passing preservation controls, and zero skips. Prepared
+regions disappear on open and reload; source and cut text saves and a real
+carry lookup drop the review record. Failed and cancelled asynchronous Check
+responses with HTTP 200 receive empty review saves and become ready. Manual
+layers trigger another scan with both idle and completed-empty Check state.
+The controls prove edited geometry, explicit empty source snapshots, and
+deleted carried rows already persist and must keep working. Evidence is in
+the same directory under `qa/base-report.md`, `qa/base-complete.log`, and
+`qa/base-complete.json`. The dispatcher authorized the exclusive controller
+and backend owner to repair this reproduced set using existing APIs.
+
+The independent Phase 5 continuation passed the original selected-bar check
+and exposed a region-row focus outline of `solid/1px`, below the existing
+2px assertion. That completed run returned zero passed, one failed, and zero
+skips. The dev lead owns its correction in the same reserved CSS file.
+Later Phase 5 checks remain unexecuted at this checkpoint.
+
+**Intel lane · 2026-12-01.** `codex/classic-intel` in `~/code/vibecut-classic-intel`; fetched base and tested candidate `5033b51b47e2e775d00443d34ce1b55836f4c63f`. Intel i5, Python 3.11.18, FFmpeg 9.0.2. Home, health and OpenAPI returned 200 on loopback 8796; health reported native Vision and no Whisper. Compilation, JS syntax and diff checks passed. Full suite: 2162 passed, 113 skipped, including 92 waiting on media. Latest Playwright Chromium installer rejected macOS 13; independent browser result pending at handoff. No founder media, verdict, M1 result or engineering sign-off.
+
+Outgoing dispatcher `ses_dd06d4720ffewGQ1mE9jVWeyDY`; dev trace `ses_dd06580c8ffe5qkqAWiuWIa0ez`; independent QA `ses_dd06580c9ffeYCKlSdqo0Ky9cr`. Evidence directory: `$TMPDIR/opencode/classic-intel-5033b51-dispatch`. The dated Intel entry supplements the historical M1 notes below. Next actions are in `todo.md`.
+
+Latest pickup findings and ownership are in [Intel dispatcher closeout](#intel-dispatcher-closeout-on-2026-12-01).
+
 Durable working memory for the Classic lane. Read this before changing Clean.
 
 Last updated: 2026-11-27. Head `77f708c` is committed, signed and pushed to
@@ -230,3 +374,128 @@ python scripts/pin-classic-runtime.py --source '<why>' <files>
 - Do not open founder media unless the request names it.
 - Do not run the full suite while a founder render is running.
 - Do not record acceptance. Only the founder does.
+
+## Intel dispatcher closeout on 2026-12-01
+
+Root `ses_dd05be081ffe4lL05HG44M1Mr1` owns this update and the matching
+`todo.md` closeout. The root has no parent or fork in OpenCode's session record.
+Its model is `xingchi-sol/gpt-6.1-sol#high`. The verified checkout is
+`/Users/ducpa/code/vibecut-classic-intel`, branch `codex/classic-intel`, with
+base and candidate `5033b51b47e2e775d00443d34ce1b55836f4c63f`. The locally
+recorded `origin/classic` points to the same SHA. No fetch was performed.
+A fresh root does not establish a reset of the provider conversation budget.
+
+Poteto's installed Session pickup playbook and OpenCode mapping were read.
+The shared checkpoint reader returned exit 2 with `kind: missing`. Recovery
+used the lane handoff, original worker briefs, logs, and related OpenCode
+session records. No prior test was rerun.
+
+At entry, `memory.md`, `todo.md`, and `workflows/classic-two-machine.md` already
+had uncommitted handoff changes. This root reserves only the two lane documents.
+Both workers' original briefs prohibit documentation edits. The inherited
+workflow change is preserved.
+
+### Reconciled Intel evidence
+
+The inherited artifact directory is
+`$TMPDIR/opencode/classic-intel-5033b51-dispatch`.
+
+- `full-suite.log` records 2162 passed and 113 skipped. Its media summary
+  identifies 92 skips. The other 21 skip reasons are not enumerated in that log.
+  Their causes remain unresolved. Do not combine these counts with a later run.
+- `qa/browser-probe.log` records a working Node Playwright 1.49.1 browser,
+  Chromium 131.0.6778.33, on Intel macOS. QA's browser installation and probe
+  metadata both record exit 0. The earlier latest-browser installer blocker
+  was bypassed for this focused run without changing repository requirements.
+- `qa/focused-pytest.json`, `qa/focused-pytest.log`, and
+  `qa/focused-junit.xml` agree on 10 tests, 9 passed, 1 failed, and no skips.
+  The command used `.venv/bin/python -m pytest -q -rs` with the four Classic
+  browser modules and `tests/test_classic_runtime_pin.py`. Three browser tests
+  and all six runtime-pin tests passed. Phase 5 failed. The command exited 1.
+  HEAD remained at the candidate SHA. The metadata records concurrent changes
+  to the same three documentation files, with no product diff.
+- The exact failure is `source 1440×900: DIV clean-bar is-selected has no
+  focus ring (none/0)`. It occurs in
+  `tests/browser/classic_phase5.spec.mjs:344` through
+  `tests/test_classic_phase5_browser.py:23`. This is open finding
+  `INTEL-20261201-01`. `static/classic/workspace.css:140` sets the selected
+  bar's `outline` to zero. QA's final report traces the override of the
+  keyboard focus outline and distinguishes it from the selection shadow.
+- This root checked the existing listener on port 8796 and made read-only GET
+  requests to `/`, `/api/health`, and `/openapi.json`. All returned 200.
+  No listener was launched, stopped, or restarted. No pytest, browser-test,
+  or FFmpeg process appeared in the process check. No test was launched here.
+
+### Static findings and coverage gaps
+
+Dev lead `ses_dd06580c8ffe5qkqAWiuWIa0ez` completed with verdict `ISSUES`.
+Its terminal report is message `msg_22fa666ea001SKSp9xy8r1Z493`.
+The following findings came from static control flow. This root checked their
+referenced implementation. Runtime reproductions remain outstanding.
+
+- `INTEL-20261201-02`. `prepareSourceClean()` loads `classic_text.source.clean`
+  at `static/classic/app.js:5064`, then calls `refreshClassicText(true)` at
+  line 5100. That refresh applies the hash-keyed text result at line 8929.
+  `applyClassicTextCut()` replaces missing clean data with an empty list at
+  line 8879. `routes_classic.py:1455` replaces `classic_text` with only
+  `version` and `cuts` on a normal text save. Expected behavior is to preserve
+  prepared layers on open and reload, and retain the source review record.
+- `INTEL-20261201-03`. `routes_check.py:251` returns failed or cancelled Check
+  state with HTTP 200. `scanCleanBatch()` tests only the HTTP status at
+  `static/classic/app.js:1683`, then saves review data and marks the item ready
+  at lines 1688 and 1689. Expected behavior is the correct failed or cancelled
+  per-file state and continued processing of subsequent files.
+- `INTEL-20261201-04`. `sourceReviewRows()` excludes manual rows at
+  `static/classic/app.js:3763`. The primary source action forces another scan
+  when that list is empty at line 4872. Expected behavior is to render
+  explicitly reviewed manual layers through the existing primary action.
+
+The dev lead and QA's final report both identify missing queue coverage in
+the named browser modules. Their passing tests do not exercise the source
+review persistence lifecycle. QA also reports that Phase 5 reads page height
+without asserting the no-page-scroll contract. Checks after its first failure
+remain incomplete. Neither the focused run nor the static trace establishes
+real-folder queue behavior, preview/export parity, output quality, full-duration
+audio, Intel offline fill, or M1/MPS compatibility.
+
+### Ownership and resume point
+
+Independent QA `ses_dd06580c9ffeYCKlSdqo0Ky9cr` completed with verdict
+`ISSUES`. Its terminal message is `msg_22faada9d001diEI7P81q1bjpg`.
+The complete assigned artifact is `qa/report.md`, with exact commands in
+`qa/commands.md`. QA independently confirmed both persistence failures in
+`INTEL-20261201-02` and the terminal-state handling in `INTEL-20261201-03`
+through static inspection. The manual-only finding remains a dev-lead static
+finding. Neither worker separately executed those reproduction procedures.
+Both workers are idle with terminal reports collected. No inherited worker
+report remains outstanding. No new worker or test was launched in this pickup.
+Their original coordinator is `ses_dd06d4720ffewGQ1mE9jVWeyDY`.
+
+The next owner is the Intel senior PO for triage of the four tracked findings.
+The next Intel dispatcher returns the combined findings to that PO for a
+scoped assignment. Product fixes require a subsequent assignment. Capture all
+skip reasons with `-rs` in
+the next authorized full run after checking active tests and founder renders.
+The founder supplies the named clip and queue folder and retains acceptance.
+M1 evidence awaits a request on the exact candidate. Engineering sign-off,
+founder acceptance, and shipping remain open. Online-provider implementation
+remains after founder acceptance.
+
+This root's evidence is under
+`/private/var/folders/y4/y1fd76qj20d9vyv85v_z06cr0000gn/T/opencode/classic-intel-5033b51-pickup-ses_dd05be081ffe4lL05HG44M1Mr1`.
+It contains the pickup checklist, decision trail, worker-state snapshot,
+both terminal reports, and pre-edit documentation snapshot. These are local
+temporary artifacts. Preserve them before temporary-directory cleanup.
+No product files, tests, packages, media, commits, or remote refs were changed
+by this root.
+
+Intel optional-runtime follow-up: OpenCV 4.14.0 and ONNX Runtime 1.23.2 import. Torch 2.2.2 imports but reports failure to initialize its NumPy bridge with NumPy 2.4.6. The earlier suite predates this environment; no fill output was tested here.
+
+The baseline swarm completed its read-only assignment. It had a dev lead and
+independent QA, with testing under QA; no implementation worker or separate
+QC reviewer was assigned. The proposed continuation rule is awaiting founder
+confirmation. No recurring job was started.
+
+Intel rollover: signed candidate bf625938442df35deb7fcbc279a0837458b959ff follows regression commit d9b9718. Base QA reproduced the three static findings. The implementation dispatcher reached 100 turns during exact-candidate verification; incoming root owns collecting independent QA, tester and QC receipts and returning the candidate to the senior PO. Post-sign-off deslop remains pending.
+
+Intel senior PO engineering sign-off: bf625938442df35deb7fcbc279a0837458b959ff, findings 01–04. Independent QC PASS; 2182 passed, 104 skipped. Post-sign-off senior-dev deslop completed with no changes. HEAD remains bf62593; the exact-SHA QA/QC verdict stands. Next: founder supplies a named clip and queue folder for real-media acceptance. Founder acceptance and publication remain open.
