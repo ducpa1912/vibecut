@@ -1680,8 +1680,13 @@
           await new Promise((resolve) => setTimeout(resolve, 700));
           answer = await checkRequest(`/api/jobs/${result.id}/check`);
         }
-        if (answer.status !== 200) throw new Error(answer.data?.detail || "Text scan failed.");
-        const report = answer.data?.report || answer.data;
+        const scan = textScanFromHttp(answer.status, answer.data);
+        if (scan.status === "cancelled") {
+          item.state = "Cancelled"; saveCleanBatch(); renderCleanBatch();
+          continue;
+        }
+        if (scan.status !== "ready") throw new Error(answer.data?.detail || answer.data?.message || "Text scan failed.");
+        const report = scan.report?.report || scan.report;
         const rows = report?.clean_prefill || [];
         const layers = rows.map((row, index) => ({ id: `cl${String(index + 1).padStart(2, "0")}`, box: row.box, ranges: row.ranges || [], label: row.kind || row.text || "Detected text", kind: row.kind || "text", text_key: row.text_key || row.text || "", tracklet_id: row.tracklet_id || "", tracklet_kind: row.kind || "text", method: "fill", engine: "lama", source: "scan", hidden: false }));
         item.state = "Preparing AI Clean boxes"; renderCleanBatch();
@@ -3769,7 +3774,8 @@
     const record = state.sourceClean;
     const active = sourceCleanActive(record);
     const ready = record?.status === "ready";
-    const showResult = ready || state.sourceCleanNotFound;
+    const visibleLayers = classicCleanLayers().filter((layer) => !layer.hidden);
+    const showResult = ready || (state.sourceCleanNotFound && !visibleLayers.length);
     const scanStatus = state.textScan?.status || "idle";
     const scanActive = scanStatus === "queued" || scanStatus === "running";
     const report = state.textScan?.report;
@@ -3779,7 +3785,7 @@
     const reportReady = scanStatus === "ready" && confirmed;
     const available = sourceReviewRows(rows);
     const ticked = sourceTickedCount(rows, state.classicText.foundTicks);
-    const applied = classicCleanLayers().filter((layer) => layer.source === "scan").length;
+    const applied = visibleLayers.filter((layer) => layer.source === "scan").length;
     const cleanCount = ticked || applied || available.length;
     const needsSelection = reviewFirst && reportReady && available.length > 0
       && !ticked && !applied;
@@ -3840,6 +3846,8 @@
             }
           }
         }
+      } else if (!showResult && visibleLayers.length) {
+        summary = `${visibleLayers.length} region${visibleLayers.length === 1 ? "" : "s"} ready to render.`;
       } else if (!showResult && confirmed) {
         summary = reviewFirst
           ? "No baked-in text found. Nothing was rendered."
@@ -3859,6 +3867,8 @@
     } else if (state.sourceCleanBusy) {
       label = `${state.sourceCleanPhase || "Preparing"}…`;
       disabled = true;
+    } else if (visibleLayers.length && !available.length) {
+      label = `Clean ${visibleLayers.length} region${visibleLayers.length === 1 ? "" : "s"} & render`;
     } else if (record?.status === "failed" || record?.status === "cancelled") {
       if (reviewFirst && reportReady && available.length && cleanCount) {
         label = `Clean ${cleanCount} text${cleanCount === 1 ? "" : "s"} & render`;
@@ -4692,7 +4702,7 @@
     ensureSourceFoundTicks();
     const tickedRows = tickedRowsFor(rows, state.classicText.foundTicks, { source: true });
     const ticked = tickedRows.length;
-    const hasLayers = cleanPayloadLayers().length > 0;
+    const hasLayers = cleanPayloadLayers().some((layer) => !layer.hidden);
     if (scanOnly) {
       const available = sourceReviewRows(rows);
       if (!available.length) {
@@ -4775,7 +4785,7 @@
 
   async function startSourceCleanRender() {
     if (!state.job || state.cleanScope !== "source") return;
-    const layers = cleanPayloadLayers();
+    const layers = cleanPayloadLayers().filter((layer) => !layer.hidden);
     if (!layers.length) {
       state.sourceCleanNote = "No text is ticked, so there is nothing to clean. Tick a text row first.";
       paintSourceClean();
@@ -4860,7 +4870,11 @@
   async function sourceCleanPrimaryAction() {
     if (!state.job || state.cleanScope !== "source") return;
     const record = state.sourceClean;
-    if (record?.status === "ready") return;
+    if (record?.status === "ready" || sourceCleanActive(record) || state.sourceCleanBusy) return;
+    if (!sourceReviewRows(cleanScanRows()).length && classicCleanLayers().some((layer) => !layer.hidden)) {
+      await startSourceCleanRender();
+      return;
+    }
     const retryRender = record?.status === "failed" || record?.status === "cancelled";
     if (state.cleanFlow !== "one_click") {
       if (!sourceCleanReportReady()) {
@@ -4874,7 +4888,7 @@
         return;
       }
       const ticked = sourceTickedCount(rows, state.classicText.foundTicks);
-      const applied = classicCleanLayers().filter((layer) => layer.source === "scan").length;
+      const applied = classicCleanLayers().filter((layer) => layer.source === "scan" && !layer.hidden).length;
       if (!ticked && !applied) {
         const low = sourceLowRows(rows).length;
         state.sourceCleanNote = `${available.length} text${available.length === 1 ? "" : "s"} found. `
@@ -8926,7 +8940,9 @@
         body: JSON.stringify({ clips }),
       });
       if (seq !== state.classicText.seq || rev !== state.classicText.rev) return;
-      applyClassicTextCut(result.cut, key);
+      applyClassicTextCut(result.cut ?? (state.cleanScope === "source"
+        ? { clean: state.classicText.clean }
+        : null), key);
       if (state.cleanScope !== "source") {
         if (result.source_clean_note) {
           setCleanStatus(result.source_clean_note);
@@ -10933,7 +10949,7 @@
     const ticked = state.cleanScope === "source"
       ? sourceTickedCount(rows, state.classicText.foundTicks)
       : cutCleanTickedCount(rows, state.classicText.foundTicks);
-    const layers = classicCleanLayers().length;
+    const layers = classicCleanLayers().filter((layer) => !layer.hidden).length;
     const rendered = state.cleanScope === "source"
       ? state.sourceClean?.status === "ready"
       : Boolean(cleanReviewRecord());

@@ -876,6 +876,7 @@ def _mark_source_seed_error(
         row["updated"] = round(time.time(), 3)
         cuts[key] = row
         current_job["classic_text"] = {
+            **(current_job.get("classic_text") or {}),
             "version": CLASSIC_TEXT_VERSION,
             "cuts": cuts,
         }
@@ -901,6 +902,7 @@ def _clear_source_seed_error(job_id: str, key: str) -> None:
         row["updated"] = round(time.time(), 3)
         cuts[key] = row
         current_job["classic_text"] = {
+            **(current_job.get("classic_text") or {}),
             "version": CLASSIC_TEXT_VERSION,
             "cuts": cuts,
         }
@@ -982,6 +984,7 @@ def _seed_source_clean_layers(job_id: str, clips: list[dict]) -> dict:
                 row["updated"] = round(time.time(), 3)
                 cuts[key] = row
                 current_job["classic_text"] = {
+                    **(current_job.get("classic_text") or {}),
                     "version": CLASSIC_TEXT_VERSION,
                     "cuts": cuts,
                 }
@@ -1025,6 +1028,7 @@ def _seed_source_clean_layers(job_id: str, clips: list[dict]) -> dict:
             )[:MAX_CLASSIC_CUTS]
             cuts = dict(keep)
         current_job["classic_text"] = {
+            **(current_job.get("classic_text") or {}),
             "version": CLASSIC_TEXT_VERSION,
             "cuts": cuts,
         }
@@ -1453,6 +1457,7 @@ def store_classic_cut(
             )[:MAX_CLASSIC_CUTS]
             cuts = dict(keep)
         job["classic_text"] = {
+            **(job.get("classic_text") or {}),
             "version": CLASSIC_TEXT_VERSION,
             "cuts": cuts,
         }

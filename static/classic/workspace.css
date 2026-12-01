@@ -87,6 +87,7 @@ body:is(.source-mode, .cut-clean-mode) .clean-engine-menu {
 #clean-manager .clean-found-head { margin: 0 0 4px; }
 #clean-manager .clean-found-list { gap: 1px; margin: 0; max-height: none; overflow: visible; }
 #clean-manager .clean-found-row { min-height: 32px; padding: 3px 2px; gap: 5px; }
+#clean-manager .clean-found-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 #clean-manager .clean-found-thumb { width: 26px; height: 26px; border-radius: 4px; }
 #clean-manager .clean-found-copy { line-height: 1.3; }
 #clean-manager .clean-found-sample,
@@ -142,6 +143,9 @@ body:is(.source-mode, .cut-clean-mode) .clean-bar.is-selected {
   outline: 0;
   background: var(--playhead);
   box-shadow: 0 0 0 2px rgba(167, 139, 250, 0.25);
+}
+body:is(.source-mode, .cut-clean-mode) .clean-bar.is-selected:focus-visible {
+  outline: 2px solid var(--accent);
 }
 body:is(.source-mode, .cut-clean-mode) .clean-bar-trim { width: 5px; background: transparent; }
 body:is(.source-mode, .cut-clean-mode) .clean-playhead { top: 22px; bottom: 0; }
