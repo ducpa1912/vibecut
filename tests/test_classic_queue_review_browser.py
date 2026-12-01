@@ -12,6 +12,11 @@ SPEC = ROOT / "tests" / "browser" / "classic_queue_review.spec.mjs"
 
 @pytest.mark.parametrize("scenario", [
     "prepared", "saved-edited", "saved-empty", "failed", "cancelled", "manual", "manual-scanned",
+    "loading-check", "loading-text", "loading-render",
+    "lookup-failed-check", "lookup-failed-text", "lookup-failed-render",
+    "check-queued", "check-running",
+    "overlap-job", "overlap-check", "overlap-text", "overlap-render",
+    "aba-job", "aba-check", "aba-text", "aba-render",
 ])
 def test_queue_review_observable_behavior(tmp_path, scenario):
     requirements(need_ffmpeg=False)

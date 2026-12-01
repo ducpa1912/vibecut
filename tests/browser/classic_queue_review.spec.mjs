@@ -5,6 +5,7 @@ import { join } from "node:path";
 
 const base = String(process.env.CLASSIC_BASE_URL || "").replace(/\/$/, "");
 const scenario = process.env.CLASSIC_QUEUE_SCENARIO || "prepared";
+const readinessScenario = /^(loading-|lookup-failed-|check-|overlap-|aba-)/.test(scenario);
 const output = process.env.CLASSIC_SHOT_DIR || "";
 if (!base || !process.env.PLAYWRIGHT_MODULE) process.exit(2);
 let chromium;
@@ -63,6 +64,22 @@ const scanStarts = [];
 const failures = [];
 const errors = [];
 const observations = {};
+const pendingRoutes = [];
+function deferred() {
+  let resolve;
+  const promise = new Promise((done) => { resolve = done; });
+  return { promise, resolve };
+}
+const held = { entered: deferred(), reply: deferred(), used: false };
+const heldSuffix = {
+  job: "", check: "/check", text: "/text", render: "/clean/source",
+}[scenario.split("-").at(-1)];
+function savedCut(clean) {
+  return { cut: { clips_hash: "saved-source", overlays: [], effects: [], clean: clone(clean) } };
+}
+function reviewedManual(id, generation = "current") {
+  return { ...clone(manual), id: `${generation}-${id}`, label: `${generation} ${id}` };
+}
 function check(condition, message) {
   if (!condition) failures.push(message);
 }
@@ -75,7 +92,7 @@ function job(id) {
       fps: 30, has_audio: false, size: 0,
     },
     options: {}, renders: {}, artifacts: {}, artifact_ids: [],
-    classic_text: { source: { clean: clone(reviews.get(id) || []), review_ready: true } },
+    classic_text: { source: { clean: readinessScenario ? [clone(layer)] : clone(reviews.get(id) || []), review_ready: true } },
   };
 }
 let browser;
@@ -87,12 +104,36 @@ try {
 }
 const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
 const page = await context.newPage();
+observations.environment = { node: process.version, playwrightModule: process.env.PLAYWRIGHT_MODULE, chromium: browser.version() };
 page.on("pageerror", (error) => errors.push(error.message));
+if (readinessScenario || process.env.CLASSIC_QUEUE_APP_OVERRIDE) {
+  // The exact-base override keeps reproduction independent of concurrent repairs.
+  // Expose promises only, so tests can settle real controller operations without sleeps.
+  await page.route(/\/static\/classic\/app\.js(?:\?|$)/, async (route) => {
+    const source = process.env.CLASSIC_QUEUE_APP_OVERRIDE
+      ? readFileSync(process.env.CLASSIC_QUEUE_APP_OVERRIDE, "utf8")
+      : await (await route.fetch()).text();
+    if (!readinessScenario) return route.fulfill({ contentType: "text/javascript", body: source });
+    const end = source.lastIndexOf("})();");
+    if (end < 0) throw new Error("Controller closure boundary not found");
+    const hook = `globalThis.__classicQueueQa = {
+      opens: [],
+      open(id) { this.opens.push(openJob(id)); return this.opens.length - 1; },
+      settle(index) { return this.opens[index]; },
+      primary: sourceCleanPrimaryAction,
+      render: startSourceCleanRender,
+      run: runSourceClean,
+      scanStatus: () => state.textScan?.status,
+    };\n`;
+    await route.fulfill({ contentType: "text/javascript", body: source.slice(0, end) + hook + source.slice(end) });
+  });
+}
 await page.route(/\/api\//, async (route) => {
   const request = route.request();
   const path = new URL(request.url()).pathname;
   const method = request.method();
   requests.push({ method, path });
+  if (path === "/api/qa/fence") return route.fulfill(json({ ok: true }));
   if (path === "/api/jobs/upload") {
     const id = `q${uploads.length + 1}`;
     uploads.push({ id, body: request.postData() || "" });
@@ -108,6 +149,44 @@ await page.route(/\/api\//, async (route) => {
     return route.fallback();
   }
   const [, id, suffix] = match;
+  if (readinessScenario) {
+    const lookup = (!suffix || suffix === "/check" || suffix === "/text" || suffix === "/clean/source")
+      && !(suffix === "/check" && method === "POST") && method !== "PUT";
+    if (lookup && id === "j1" && suffix === heldSuffix && !held.used
+      && /^(loading-|overlap-|aba-)/.test(scenario)) {
+      held.used = true;
+      held.entered.resolve();
+      const pending = (async () => {
+        const response = await held.reply.promise;
+        try { await route.fulfill(response); } catch (error) {
+          // Switching jobs may abort an old Check request; that is expected.
+          if (!/handled|closed|cancel|abort/i.test(error.message)) throw error;
+        }
+      })();
+      pendingRoutes.push(pending);
+      return pending;
+    }
+    if (lookup && scenario.startsWith("lookup-failed-") && suffix === heldSuffix) {
+      return route.fulfill(json({ detail: "QA lookup unavailable" }, 503));
+    }
+    if (!suffix) return route.fulfill(json(job(id)));
+    if (suffix === "/check" && method === "GET") {
+      if (scenario === "check-queued" || scenario === "check-running") {
+        // routes_check.get_check returns an active SourceReport with HTTP 202.
+        return route.fulfill(json({
+          status: scenario.slice(6), complete: false, job_id: id, progress: 0,
+          message: scenario === "check-queued" ? "Queued for Check" : "Scanning for text",
+          text: { present: null, confirmed: false, tracklets: 0 },
+          tracklets: [], clean_prefill: [],
+        }, 202));
+      }
+      return route.fulfill(json(blank));
+    }
+    if (suffix === "/text" && method === "POST") {
+      const empty = scenario.startsWith("loading-");
+      return route.fulfill(json(savedCut(empty ? [] : [reviewedManual(id)])));
+    }
+  }
   if (!suffix) return route.fulfill(json(job(id)));
   if (suffix === "/check") {
     if (method === "POST") {
@@ -176,8 +255,91 @@ async function visibleLayers() {
     id: node.dataset.cleanId, box: node.dataset.srcBox,
   })));
 }
+async function startOpen(id) {
+  return page.evaluate((jobId) => window.__classicQueueQa.open(jobId), id);
+}
+async function settleOpen(index) {
+  await page.evaluate((openIndex) => window.__classicQueueQa.settle(openIndex), index);
+}
+async function fencedDispatch() {
+  await page.evaluate(async () => {
+    document.querySelector("#source-clean-run").dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    document.querySelector("#clean-phase-render").dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await window.__classicQueueQa.primary();
+    await window.__classicQueueQa.render();
+    await window.__classicQueueQa.run({ confirm: true });
+    await fetch("/api/qa/fence");
+  });
+}
+async function blocked(label) {
+  const controls = await page.evaluate(() => ({
+    primary: document.querySelector("#source-clean-run").disabled,
+    phase: document.querySelector("#clean-phase-render").disabled,
+  }));
+  observations[label] = { ...controls, layers: await visibleLayers() };
+  check(controls.primary && controls.phase,
+    `${label}: primary and phase Render must stay disabled: ${JSON.stringify(controls)}`);
+  await fencedDispatch();
+  check(renderBodies.length === 0 && scanStarts.length === 0,
+    `${label}: premature work: renders=${renderBodies.length}, Check POSTs=${scanStarts.length}`);
+}
 try {
-  if (preparedScenario) {
+  if (readinessScenario) {
+    await page.goto(`${base}/`, { waitUntil: "domcontentloaded" });
+    await page.waitForFunction(() => Boolean(window.__classicQueueQa));
+    const activeCheck = scenario.startsWith("check-")
+      ? page.waitForResponse((response) => new URL(response.url()).pathname === "/api/jobs/j1/check") : null;
+    const first = await startOpen("j1");
+    if (scenario.startsWith("loading-")) {
+      await held.entered.promise;
+      await page.locator("#clean-stage").waitFor({ state: "visible" });
+      await blocked(scenario);
+      const response = heldSuffix === "/check" ? blank
+        : heldSuffix === "/text" ? savedCut([]) : { status: "idle", progress: 0 };
+      held.reply.resolve(json(response));
+      await settleOpen(first);
+      observations.settled = await visibleLayers();
+      check(observations.settled.length === 0, "Saved-empty review was replaced by provisional queue layers");
+      check(renderBodies.length === 0 && scanStarts.length === 0, "Settling readiness started work");
+    } else if (scenario.startsWith("lookup-failed-")) {
+      await settleOpen(first);
+      await blocked(scenario);
+    } else if (scenario.startsWith("check-")) {
+      await activeCheck;
+      await page.waitForFunction((status) => window.__classicQueueQa.scanStatus() === status, scenario.slice(6));
+      await page.locator("#clean-stage").waitFor({ state: "visible" });
+      await blocked(scenario);
+    } else {
+      await held.entered.promise;
+      const second = await startOpen("q1");
+      await settleOpen(second);
+      const aba = scenario.startsWith("aba-");
+      if (aba) await settleOpen(await startOpen("j1"));
+      const currentId = aba ? "j1" : "q1";
+      observations.beforeLate = await visibleLayers();
+      check(observations.beforeLate.some((item) => item.id === `current-${currentId}`),
+        "Newest open did not load its reviewed manual layer");
+      const staleJob = job("j1");
+      staleJob.source.name = "stale-j1.mp4";
+      const stale = heldSuffix === "" ? staleJob : heldSuffix === "/check" ? report
+        : heldSuffix === "/text" ? savedCut([reviewedManual("j1", "stale")])
+          : { status: "running", progress: 0.5, message: "Stale render" };
+      held.reply.resolve(json(stale));
+      await Promise.all(pendingRoutes);
+      await settleOpen(first);
+      observations.afterLate = await visibleLayers();
+      observations.title = await page.title();
+      check(JSON.stringify(observations.afterLate) === JSON.stringify(observations.beforeLate),
+        `Stale ${scenario} replaced current reviewed layers: ${JSON.stringify(observations.afterLate)}`);
+      check(observations.title === `${currentId} · VibeCut`, `Stale open replaced title: ${observations.title}`);
+      check(await page.locator("#source-clean-run").isEnabled(), "Stale open blocked current reviewed render");
+      await page.evaluate(() => window.__classicQueueQa.primary());
+      check(scanStarts.length === 0, "Current reviewed manual path rescanned");
+      check(renderBodies.length === 1 && renderBodies[0].id === currentId
+        && renderBodies[0].body.clean?.[0]?.id === `current-${currentId}`,
+      `Current reviewed render targeted stale state: ${JSON.stringify(renderBodies)}`);
+    }
+  } else if (preparedScenario) {
     await page.addInitScript(() => localStorage.setItem("vibecut.classic.clean-review-queue", JSON.stringify([
       { name: "j1.mp4", jobId: "j1", state: "Ready for review", rows: 1 },
     ])));

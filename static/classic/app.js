@@ -577,6 +577,8 @@
     editFocusElement: null,
     editSettingsScroll: 0,
     sourceClean: null,
+    jobOpenSeq: 0,
+    sourceCleanLoad: null,
     sourceCleanTimer: null,
     sourceCleanPollToken: 0,
     sourceReelTimer: null,
@@ -3399,10 +3401,15 @@
   // ---------------------------------------------------------------- open + render result
 
   async function openJob(id) {
+    const openSeq = ++state.jobOpenSeq;
+    state.sourceCleanLoad = null;
+    paintSourceClean();
+    paintCleanPhases();
     stopPoll();
     stopSourceReelPoll();
     try {
       const job = await api(`/api/jobs/${id}`);
+      if (openSeq !== state.jobOpenSeq) return;
       if (state.job?.id !== job.id) {
         state.audio.upload = "";
         state.audio.uploadName = "";
@@ -3446,7 +3453,7 @@
         // Extraction-only job: open Source Clean directly. No analysis poll and
         // no prepareResult here; a source_ready job has no scenes to render.
         await prepareSourceClean(job);
-        if (state.job?.id !== job.id) return;
+        if (openSeq !== state.jobOpenSeq || state.job?.id !== job.id) return;
         history.replaceState(null, "", jobHash(job.id));
         return;
       }
@@ -3462,8 +3469,10 @@
         await showProgressForJob(job);
         startAnalysisPoll(job.id);
       }
+      if (openSeq !== state.jobOpenSeq) return;
       history.replaceState(null, "", jobHash(job.id));
     } catch (error) {
+      if (openSeq !== state.jobOpenSeq) return;
       toast(error.message);
       resetToIngest();
     }
@@ -3495,6 +3504,7 @@
     stopSourceReelPoll();
     stopCleanReview();
     state.sourceClean = null;
+    state.sourceCleanLoad = null;
     state.sourceCleanBusy = false;
     state.sourceCleanRunCancelled = false;
     state.sourceCleanNeedConfirm = false;
@@ -3765,6 +3775,12 @@
       && Boolean(report && report.text && report.text.confirmed === true);
   }
 
+  function sourceCleanActionReady() {
+    return state.sourceCleanLoad?.ready === true
+      && state.sourceCleanLoad.jobId === state.job?.id
+      && !["queued", "running"].includes(state.textScan?.status || "");
+  }
+
   function sourceReviewRows(rows) {
     return (rows || []).filter((row) => !row.manual && sourceInsideRow(row));
   }
@@ -3910,7 +3926,7 @@
     }
     if (dom.sourceCleanRun) {
       dom.sourceCleanRun.textContent = tr(label);
-      dom.sourceCleanRun.disabled = disabled || state.sourceCleanBusy || scanActive;
+      dom.sourceCleanRun.disabled = disabled || state.sourceCleanBusy || !sourceCleanActionReady();
       dom.sourceCleanRun.title = needsSelection && disabled
         ? tr("Select at least one row to clean.")
         : "";
@@ -4539,7 +4555,10 @@
   }
 
   async function finishSourceCleanReady(record) {
+    const jobId = state.job?.id;
+    const load = state.sourceCleanLoad;
     const check = await verifySourceCleanMedia(record);
+    if (state.job?.id !== jobId || state.cleanScope !== "source" || state.sourceCleanLoad !== load) return;
     if (!check.ok) {
       state.sourceClean = {
         ...record,
@@ -4594,18 +4613,25 @@
   async function loadSourceCleanRecord() {
     if (!state.job || state.cleanScope !== "source") return;
     const id = state.job.id;
+    const load = state.sourceCleanLoad;
+    const isCurrent = () => state.job?.id === id && state.cleanScope === "source"
+      && state.sourceCleanLoad === load;
     try {
       const record = await api(`/api/classic/jobs/${id}/clean/source`);
-      if (!state.job || state.job.id !== id || state.cleanScope !== "source") return;
+      if (!isCurrent()) return false;
       state.sourceClean = record;
       if (record.status === "ready") await finishSourceCleanReady(record);
       else if (sourceCleanActive(record)) startSourceCleanPoll(id);
     } catch (error) {
-      if (!state.job || state.job.id !== id) return;
-      state.sourceCleanNote = "The Clean status could not be read. Check the server, then retry.";
+      if (!isCurrent()) return false;
+      state.sourceCleanNote = "The Clean status could not be read. Reopen this job to retry.";
       cleanDiagnostic("Classic clean status failed:", error.message);
+      paintSourceClean();
+      return false;
     }
+    if (!isCurrent()) return false;
     paintSourceClean();
+    return true;
   }
 
   function sourceInsideRow(row) {
@@ -4638,20 +4664,25 @@
 
   async function runSourceClean(options = {}) {
     if (!state.job || state.cleanScope !== "source") return;
+    if (!sourceCleanActionReady()) return;
     if (sourceCleanActive(state.sourceClean) || state.sourceCleanBusy) return;
+    const load = state.sourceCleanLoad;
     state.sourceCleanBusy = true;
     state.sourceCleanRunCancelled = false;
     state.sourceCleanPhase = "";
     try {
       await runSourceCleanSteps(options);
     } finally {
-      state.sourceCleanBusy = false;
-      state.sourceCleanPhase = "";
-      paintSourceClean();
+      if (state.sourceCleanLoad === load) {
+        state.sourceCleanBusy = false;
+        state.sourceCleanPhase = "";
+        paintSourceClean();
+      }
     }
   }
 
   async function runSourceCleanSteps(options = {}) {
+    const load = state.sourceCleanLoad;
     const { confirm = false, forceScan = false, scanOnly = false } = options;
     const reviewFirst = state.cleanFlow !== "one_click";
 
@@ -4663,7 +4694,7 @@
     if (forceScan || scanStatus !== "ready" || !confirmed) {
       state.sourceCleanPhase = "Finding text";
       await startTextScan(true);
-      if (!state.job || state.cleanScope !== "source") return;
+      if (state.sourceCleanLoad !== load) return;
       report = state.textScan?.report;
       confirmed = Boolean(report && report.text && report.text.confirmed === true);
     }
@@ -4753,6 +4784,7 @@
           blur: true,
           text: "Blur needs no fill estimate. Render progress will show.",
         };
+      if (state.sourceCleanLoad !== load) return;
       state.sourceCleanEstimate = estimate;
       state.sourceCleanNeedConfirm = true;
       paintSourceClean();
@@ -4762,9 +4794,11 @@
     if (ticked) {
       state.sourceCleanPhase = "Preparing clean";
       await loadFillStatus();
+      if (state.sourceCleanLoad !== load) return;
       const before = classicCleanLayers().length;
       applyFoundTicks();
       await persistClassicText(classicPlanClips());
+      if (state.sourceCleanLoad !== load) return;
       if (classicCleanLayers().length <= before) {
         state.sourceCleanNote = "No box was added. Check the fill engine or tick a text row again.";
         paintSourceClean();
@@ -4785,6 +4819,11 @@
 
   async function startSourceCleanRender() {
     if (!state.job || state.cleanScope !== "source") return;
+    if (!sourceCleanActionReady()) return;
+    const id = state.job.id;
+    const load = state.sourceCleanLoad;
+    const isCurrent = () => state.sourceCleanLoad === load
+      && state.job?.id === id && state.cleanScope === "source";
     const layers = cleanPayloadLayers().filter((layer) => !layer.hidden);
     if (!layers.length) {
       state.sourceCleanNote = "No text is ticked, so there is nothing to clean. Tick a text row first.";
@@ -4796,21 +4835,22 @@
     state.sourceCleanNotFound = false;
     paintSourceClean();
     try {
-      const record = await api(`/api/classic/jobs/${state.job.id}/clean/source/render`, {
+      const record = await api(`/api/classic/jobs/${id}/clean/source/render`, {
         method: "POST",
         body: JSON.stringify({ clips: classicPlanClips(), clean: layers, ...fillRequestFields() }),
       });
-      if (!state.job || state.cleanScope !== "source") return;
+      if (!isCurrent()) return;
       state.sourceClean = record;
       if (record.status === "ready") {
         await finishSourceCleanReady(record);
+        if (!isCurrent()) return;
         paintSourceClean();
         return;
       }
       paintSourceClean();
-      if (sourceCleanActive(record)) startSourceCleanPoll(state.job.id);
+      if (sourceCleanActive(record)) startSourceCleanPoll(id);
     } catch (error) {
-      if (!state.job || state.cleanScope !== "source") return;
+      if (!isCurrent()) return;
       state.sourceClean = {
         status: "failed",
         error: sourceCleanErrorText(error),
@@ -4821,8 +4861,10 @@
       };
       paintSourceClean();
     } finally {
-      state.sourceCleanBusy = false;
-      paintSourceClean();
+      if (isCurrent()) {
+        state.sourceCleanBusy = false;
+        paintSourceClean();
+      }
     }
   }
 
@@ -4869,6 +4911,7 @@
 
   async function sourceCleanPrimaryAction() {
     if (!state.job || state.cleanScope !== "source") return;
+    if (!sourceCleanActionReady()) return;
     const record = state.sourceClean;
     if (record?.status === "ready" || sourceCleanActive(record) || state.sourceCleanBusy) return;
     if (!sourceReviewRows(cleanScanRows()).length && classicCleanLayers().some((layer) => !layer.hidden)) {
@@ -5053,6 +5096,9 @@
     abortTextScan();
     resetSourceCleanState();
     state.cleanScope = "source";
+    const load = state.sourceCleanLoad = { jobId: job.id, ready: false };
+    const isCurrent = () => state.sourceCleanLoad === load
+      && state.job?.id === job.id && state.cleanScope === "source";
     state.translation = null;
     state.meta = {
       width: job.source.width,
@@ -5108,10 +5154,14 @@
     updateAnalyzeState();
     showView("result");
     paintCleanStage();
+    paintSourceClean();
     await loadFillStatus();
+    if (!isCurrent()) return;
     renderSourceCleanHeader();
-    await refreshTextScan();
-    await refreshClassicText(true);
+    const scanLoaded = await refreshTextScan();
+    if (!isCurrent()) return;
+    const reviewLoaded = await refreshClassicText(true);
+    if (!isCurrent()) return;
     if (state.textScan?.status === "ready") {
       ensureSourceFoundTicks();
       const report = state.textScan.report;
@@ -5122,7 +5172,12 @@
     }
     paintCleanStage();
     scheduleCleanFrame();
-    await loadSourceCleanRecord();
+    const renderLoaded = await loadSourceCleanRecord();
+    if (!isCurrent()) return;
+    load.ready = Boolean(scanLoaded && reviewLoaded && renderLoaded);
+    if (!load.ready && !state.sourceCleanNote) {
+      state.sourceCleanNote = "The saved review could not be read. Reopen this job to retry.";
+    }
     paintSourceClean();
     openCleanAtFirstText();
     paintCleanStage();
@@ -8934,12 +8989,14 @@
     state.classicText.loadedKey = key;
     const seq = ++state.classicText.seq;
     const rev = state.classicText.rev;
+    const textState = state.classicText;
     try {
       const result = await api(`/api/classic/jobs/${state.job.id}/text`, {
         method: "POST",
         body: JSON.stringify({ clips }),
       });
-      if (seq !== state.classicText.seq || rev !== state.classicText.rev) return;
+      if (textState !== state.classicText || seq !== state.classicText.seq
+        || rev !== state.classicText.rev) return false;
       applyClassicTextCut(result.cut ?? (state.cleanScope === "source"
         ? { clean: state.classicText.clean }
         : null), key);
@@ -8951,10 +9008,12 @@
         }
       }
       updateRenderPanel();
+      return true;
     } catch (_) {
-      if (seq !== state.classicText.seq) return;
+      if (textState !== state.classicText || seq !== state.classicText.seq) return false;
       state.classicText.loadedKey = "";
       applyClassicTextCut(null);
+      return false;
     }
   }
 
@@ -10962,7 +11021,7 @@
     }
     if (dom.cleanPhaseRender) {
       const busy = state.cleanScope === "source"
-        ? state.sourceCleanBusy || ["queued", "running"].includes(state.sourceClean?.status || "")
+        ? !sourceCleanActionReady() || state.sourceCleanBusy || sourceCleanActive(state.sourceClean)
         : state.cutCleanBusy || ["queued", "running"].includes(cleanReviewRecord()?.status || "");
       dom.cleanPhaseRender.disabled = busy || (!layers && !ticked);
       dom.cleanPhaseRender.title = dom.cleanPhaseRender.disabled
@@ -13618,6 +13677,7 @@
   // ---------------------------------------------------------------- navigation
 
   function resetToIngest() {
+    state.jobOpenSeq += 1;
     if (state.ingestJob) {
       api(`/api/jobs/${state.ingestJob}/url/cancel`, { method: "POST" }).catch(() => {});
     }
@@ -13869,6 +13929,7 @@
     paintCleanTimeline();
     paintCleanPhases();
     paintMomentsScan();
+    if (sourceScope) paintSourceClean();
   }
 
   // 202 is success to `fetch`, so Check's "still running" envelope has to be
@@ -13943,7 +14004,7 @@
         paintTextScan();
         return;
       }
-      if (!state.job || state.job.id !== jobId) return;
+      if (controller.signal.aborted || !state.job || state.job.id !== jobId) return;
       state.textScan = { jobId, status: next.status, report: next.report, controller };
       if (next.status === "ready") {
         if (state.cleanScope === "cut") ensureCutFoundTicks();
@@ -13983,6 +14044,7 @@
       if (next.status === "queued" || next.status === "running") {
         await pollTextScan(jobId, controller);
       }
+      return !controller.signal.aborted && state.textScan?.controller === controller;
     } catch (error) {
       if (isAbortError(error) || controller.signal.aborted) return;
       if (!state.job || state.job.id !== jobId) return;

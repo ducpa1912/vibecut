@@ -1,5 +1,13 @@
 # Classic TODO
 
+**Release blocker follow-up, 2026-12-01.** Intel root
+`ses_dcf9fd181ffeCQaM2HOnHL3027` repairs the provisional-layer readiness race
+from `a656aa6`. Controller and deterministic browser regressions are reserved
+in `.audit/intel-20261201-readiness-handoff.md`. Full-suite and signed-candidate
+QA/QC closeout are in progress; see the latest `memory.md` entry for evidence.
+Next owner: parent dispatcher for exact-SHA engineering sign-off and integration.
+No push from this work unit. Founder real-media acceptance remains open.
+
 **Reviewer entry point for the Intel Clean batch.** Read `d9b9718` first for
 the failing queue/reload and manual-render cases, then `bf62593` for the
 repair. In `routes_classic.py`, saving a cut must preserve the sibling source

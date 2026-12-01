@@ -1,5 +1,22 @@
 # Classic memory
 
+**Intel Source Clean readiness repair, 2026-12-01.** Root
+`ses_dcf9fd181ffeCQaM2HOnHL3027` owns the release blocker from `a656aa6` on
+`codex/classic-intel`. Exact file reservations are in
+`.audit/intel-20261201-readiness-handoff.md`. Provisional queue layers now stay
+locked until Check, saved review and render status load for the current open;
+active Check, failed lookups and stale open/render continuations cannot unlock
+another review. Independent QA owns delayed saved-empty and overlapping-open
+browser regressions; independent QC reproduced the stale render-response race
+and requested the corresponding identity guard. Qualified `.venv` and recorded
+Playwright 1.49.1 / Chromium 131.0.6778.33 are unchanged. Initial affected run
+had 19 passes and two keyboard assertion failures; subsequent base and candidate
+rechecks each passed both browser modules. All runs are retained under approved
+temporary `opencode/classic-readiness-{dispatch,qa,qc}` evidence directories.
+Full suite and exact signed-SHA QA/QC closeout are in progress. No founder media,
+render, push or integration is authorized; parent owns integration/shipping.
+Founder acceptance remains open. This entry supersedes earlier readiness claims.
+
 **Intel verification continuation, 2026-12-01.** Current root is
 `ses_dcfd454d5ffeg8s9e76Du2KVVy` on XingChi Sol High in the existing Intel
 checkout. Candidate remains `bf625938442df35deb7fcbc279a0837458b959ff`.
