@@ -4,8 +4,8 @@ The main PO edits this register before dispatch. Keep two rows. Put the detailed
 
 | Lane | PO | Feature / brief | Base | Reserved files | Lead session | Acceptance / state |
 |---|---|---|---|---|---|---|
-| A | Main PO, Claude Opus 5.5, Medium | Unassigned | — | — | — | Verifier accepted locally · [review](../verify-harness/review.md) |
-| B | Second PO, Codex Astra 6.2, Medium | REQ-20261201-01 one-take, two swarms · [handoff](lane-b-one-take.md) · swarm 1 B0→B4, swarm 2 N1→N7 | `0a5d648` | swarm 1 `ducksuite-lb-core` on `lb/b0-clip-scope`: `duckcore/**`, `static/duck/**`, `tests/**`, `scripts/` except `build-xcode-dev.sh` · swarm 2 `ducksuite-lb-native` on `lb/n1-native-shell`: `mac/DuckSuite/**`, `scripts/build-xcode-dev.sh` | pending preflight (two sessions) | Assigned · gated on preflight |
+| A | Main PO, Claude Opus 5.5, Medium (sessions operated by Astra for now) | Hardening on free files: A1 Whisper guards → A2 notices → A3 bundle trim → A4 loop-27 cost · [plan](lane-a-plan.md) | `801de16` | `ducksuite-la` on `la/a1-whisper-guards`: `duckcore/engine/stt.py`, `tests/test_whisper_cpp.py`, `tests/test_speech_report.py` | pending preflight (`opencode-go/hy4-flash#high`) | Assigned · gated on preflight |
+| B | Second PO, Codex Astra 6.2, Medium | REQ-20261201-01 one-take, two swarms · [handoff](lane-b-one-take.md) · swarm 1 B0→B4, swarm 2 N1→N7 | `0a5d648` | swarm 1 `ducksuite-lb-core` on `lb/b0-clip-scope`, B0 only: `duckcore/{edits,grade,render,main}.py`, `static/duck/{app.js,app.css}`, `tests/test_clip_scope.py` (each later B PR reserves its own list) · swarm 2 `ducksuite-lb-native` on `lb/n1-native-shell`: `mac/DuckSuite/**`, new XCUITest targets under `mac/`, `scripts/build-xcode-dev.sh` | swarm 1 lead `ses_dd0cff095ffeir15H3hrxpdZ1K`, child `ses_dd0cae49cffervylMCo5fYSSH4` · swarm 2 lead `ses_dd0cfee6fffekbqZNQQVo58eia`, child `ses_dd0cc03c4ffejaJVwlQPktLQHd` · all `xingchi/gpt-6.1-sol#high` (evidence `build/two-po/B/preflight/verified-sessions.json`) | Preflight PASS 2026-12-01 · B0 and N1 dispatched |
 
 ## Preflight and reservations
 

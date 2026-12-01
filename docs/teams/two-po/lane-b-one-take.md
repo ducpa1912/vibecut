@@ -20,7 +20,7 @@ one at a time.
 | Queue | B0 → B1 → B2 → B3 → B4 | N1 → N2 → N3 (with wheels) → N4 (with speed ramps) → N5 → N6 → N7 (N8 only after the founder signs off on parity) |
 | Worktree | `/Users/happynghia/Public/Project/Code/drop_eval/ducksuite-lb-core` | `/Users/happynghia/Public/Project/Code/drop_eval/ducksuite-lb-native` |
 | First branch | `lb/b0-clip-scope` (base `0a5d648`) | `lb/n1-native-shell` (base `0a5d648`) |
-| May edit | `duckcore/**`, `static/duck/**`, `tests/**`, `scripts/` except `build-xcode-dev.sh` | `mac/DuckSuite/**` (including `project.yml` and `project.pbxproj`), new XCUITest targets under `mac/`, `scripts/build-xcode-dev.sh` |
+| May edit | each PR's exact list in the register (B0: `duckcore/{edits,grade,render,main}.py`, `static/duck/{app.js,app.css}`, `tests/test_clip_scope.py`); later B PRs may add `duckcore/levels.py` and new tests. Lane A holds `duckcore/engine/stt.py`, `duckcore/licenses.py`, `Licenses/**` and the build scripts other than `build-xcode-dev.sh` | `mac/DuckSuite/**` (including `project.yml` and `project.pbxproj`), new XCUITest targets under `mac/`, `scripts/build-xcode-dev.sh` |
 | Never edits | `mac/**`, `scripts/build-xcode-dev.sh` | `duckcore/**`, `static/duck/**`, `tests/**` |
 | Direct PO session | one OpenCode session, `xingchi/gpt-6.1-sol#high` | a second OpenCode session, `xingchi/gpt-6.1-sol#high` |
 | Driver for live checks | the project `verify` skill (`.claude/skills/verify/`) | XCUITest on the native app, plus the **macOS Design Guidelines** review |
