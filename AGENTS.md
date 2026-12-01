@@ -7,7 +7,7 @@ This file is canonical for agent behaviour. Read it before changing code.
 
 This checkout is the **Classic** lane of VibeCut:
 
-- independent local-first long-video → short-reel cutter,
+- independent online-first long-video → short-reel cutter,
 - own branch: `classic`,
 - own port: `8796`,
 - own data: `~/vibecut-lanes/classic`,
@@ -16,12 +16,10 @@ This checkout is the **Classic** lane of VibeCut:
 
 Classic is not Studio, not DuckSuite and not DuckClean.
 
-Use `vibecut-classic` on `classic` as the single checkout for Classic development,
-builds, tests and Claude's review. Codex manages integration. OpenCode supplies
-source changes for the step the founder initiates. If OpenCode uses an isolated
-worktree, keep it code-only and hand the diff or commit to Codex. Run builds and
-tests in `vibecut-classic` after integration. Coordinate edits so only one agent
-writes to the shared checkout at a time.
+Each Mac builds and tests in its own Classic checkout and work branch. Both lanes
+integrate into `classic`. The Intel Codex senior PO owns engineering sign-off and
+requests M1 evidence for affected local processing paths. Follow
+`workflows/classic-two-machine.md` for dispatcher, development and QA handoffs.
 
 ## Read first
 
@@ -173,7 +171,7 @@ Then re-run `tests/test_classic_runtime_pin.py`.
 
 ## Git and shipping
 
-- Commit on `classic` only. Never commit on `main`.
+- Commit on Classic work branches and integrate into `classic`. Never commit on `main`.
 - Commits are signed with the founder's SSH key. Never disable signing.
 - Push only when asked, using `scripts/ship-lane.sh`.
 - Never run `scripts/ship.sh`; old copies move `main`.
@@ -187,7 +185,7 @@ Then re-run `tests/test_classic_runtime_pin.py`.
 - Do not run the full suite while a founder render is running.
 - Do not record acceptance. Only the founder records the verdict.
 - Do not add accounts, cloud sync, publishing, analytics, generative face/logo
-  repair, avatars, voice cloning, stock B-roll or hosted rendering.
+  repair, avatars, stock B-roll or hosted rendering.
 - Do not add a new AI model to Classic without an explicit founder decision.
 
 ## Definition of done

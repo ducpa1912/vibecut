@@ -8,6 +8,12 @@ Classic has no rights gate, attestation tick, watermark refusal or per-video
 settings lock. The founder is responsible for having permission to edit the
 footage; the UI carries a plain responsibility notice.
 
+## Provider routing policy
+
+Classic is online-first on Intel and Apple Silicon. Online processing is enabled by default for Clean, script rewriting and voice. Each operation prefers its configured, supported online route. HeyGen, OpenRouter, OpenCode Go and other API routes are considered per operation. An explicit offline setting takes precedence. Review-first still governs when Clean may render.
+
+Settings notice: “Online processing is on by default. Depending on the task, Classic may send video, audio or script text to the selected provider. Provider charges may apply.”
+
 ## Two deliverables
 
 1. **Clean video** — remove baked-in text from the whole source and download it

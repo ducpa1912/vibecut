@@ -231,6 +231,9 @@ Acceptance for this revision:
 - [ ] `docs/classic/testing/classic-beta-pass-2.md` matches the current build.
   *(Last re-checked at `c7032b8`. The 2026-11-18 workspace and review queue have
   not been walked against that document yet; update it after the founder pass.)*
-- [ ] Merge target confirmed: Classic lane only, or explicit merge to `main`.
-  *(Not merged. `git merge-tree origin/main classic` at `77f708c` reports 58
-  conflicts, so the automatic merge condition is not met.)*
+- [x] Both Classic machine lanes integrate into `classic`. Intel owns final engineering sign-off. See [the lane briefs](../../workflows/classic-two-machine.md#first-work-cycle).
+
+## Roadmap after founder clean-video acceptance
+
+- **Voice cloning.** Plan the Classic flow from a user-supplied voice sample to selectable narration. Verify the rendered audio on Intel and document provider requirements before implementation.
+- **Background music generation.** Plan generation, preview, mix level and export under narration. Verify the exported mix on Intel and document any online processing and cost before implementation.
