@@ -604,7 +604,19 @@ async function run(viewport) {
   // not reuse the first set just because a render already happened. Space on a
   // focused checkbox must keep its native toggle and focus after the repaint.
   await page.locator('[data-found-index="1"] [data-found-tick]').focus();
-  await page.keyboard.press("Space");
+  await page.keyboard.down("Space");
+  const keyboardFrame = page.waitForResponse((response) =>
+    /\/frame\/source$/.test(response.url()) && response.request().method() === "POST");
+  await page.evaluate(() => {
+    const scrub = document.querySelector("#clean-scrub");
+    scrub.value = String(Number(scrub.value) + 0.25);
+    scrub.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const keyboardFrameResponse = await keyboardFrame;
+  assert(keyboardFrameResponse.ok(), `${label}: the keyboard frame request failed`);
+  assert(await keyboardFrameResponse.finished() === null,
+    `${label}: the keyboard frame request did not complete`);
+  await page.keyboard.up("Space");
   const keyboardTick = await page.evaluate(() => ({
     checked: document.querySelector('[data-found-index="1"] [data-found-tick]')?.checked === true,
     focus: document.activeElement?.dataset?.foundTick || "",

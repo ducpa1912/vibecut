@@ -11111,7 +11111,9 @@
     const manager = document.querySelector("#clean-manager");
     if (manager) {
       manager.hidden = !active;
-      if (active) dom.cleanStage.parentElement.append(manager);
+      if (active && manager.parentElement !== dom.cleanStage.parentElement) {
+        dom.cleanStage.parentElement.append(manager);
+      }
     }
     for (const node of [dom.cleanFound, dom.cleanLayers, dom.cleanDetail]) {
       if (!node || !manager) continue;
@@ -11120,8 +11122,9 @@
         node.before(home);
         cleanManagerHomes.set(node, home);
       }
-      if (active) manager.append(node);
-      else cleanManagerHomes.get(node).after(node);
+      if (active) {
+        if (node.parentElement !== manager) manager.append(node);
+      } else cleanManagerHomes.get(node).after(node);
     }
     if (!active) return;
     const total = cleanTimelineTotal();
