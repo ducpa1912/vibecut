@@ -5,6 +5,11 @@
 `6533582` failed validation. The four changed test files preserve behavior
 assertions and wait for the actual completed cut lookup. Corrected focused
 verification passes 19 tests with zero skips; controller code is unchanged.
+Signed test candidate `ab58b76fe18b657cf87291455c28999ccfe8ffdb` passes the
+expanded affected suite with 63 passes and zero skips. The corrected default
+full suite has 2206 passes, zero failures/errors and 104 skips. Of those,
+92 await real media. All 313 recorded source/configuration hashes stayed
+unchanged. The final docs-only tip has the same tested source and tests.
 Use `.audit/intel-readiness-parent-handoff.md` for the final signed candidate,
 corrected affected/default full results and independent exact-SHA QA/QC.
 Inherited failed runs remain evidence and are not final readiness results.

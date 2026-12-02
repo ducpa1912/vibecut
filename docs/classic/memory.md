@@ -2,22 +2,31 @@
 
 **Intel readiness validation rework, 2026-12-02.** Fresh root
 `ses_dcbc4ae6effezrFXhUL17SqWBG` resumes signed `6533582` after collecting
-the inherited full suite and independent QA before tracked edits. That full
-run had 2202 passes, four stale-signature failures and 104 skips. Independent
-QA passed eight cases but returned ISSUES because the parent suites failed.
+the inherited full suite and independent QA test run before tracked edits.
+That full run had 2202 passes, four stale-signature failures and 104 skips.
+QA passed eight cases. Its later terminal verdict was BLOCKED after optional
+screenshot OCR timed out during report reconciliation. The runner's earlier
+ISSUES label was provisional; both records remain retained.
 The three Python source-test modules now locate `prepareResult(` without
 assuming its optional arguments. Browser request traces at both viewports
 prove that Source Clean mode ends before the cut lookup starts. The test now
 waits for that POST response to complete and retains the strict source-save
 before cut-lookup assertion. No controller or processing code changed.
-The corrected focused run passes 19 tests with zero skips. Compile, all 36
-static JavaScript files, dependency bridges and 78 runtime pins pass.
+Signed test candidate `ab58b76fe18b657cf87291455c28999ccfe8ffdb` passes all
+63 affected tests with zero skips. Its corrected default full suite passes
+2206 tests with zero failures/errors and 104 skips, including 92 awaiting
+real media. Both edition overrides were unset and all 313 recorded
+source/configuration hashes stayed unchanged. The corrected focused run
+passes 19 tests with zero skips. Compile, all 36 static JavaScript files,
+dependency bridges and 78 runtime pins pass.
 Scoped comment review found no changes to make. Classic restarted on PID
 89978; home, health and OpenAPI return 200 and the served controller matches
 the signed source. The final signed tip, corrected affected/default full
 results, skip reasons, historical keyboard failures and exact-SHA independent
 QA/QC are recorded through `.audit/intel-readiness-parent-handoff.md`, with
-evidence under the approved temp `classic-readiness-rework` directory.
+evidence under the approved temp `classic-readiness-rework` directory. The
+final docs-only checkpoint records these terminal results; its source/tests
+match the validated candidate. Fresh QA/QC review that exact final signed tip.
 Parent owns PO signoff, the additional fresh senior-dev deslop sprint and
 authorized integration/push. Founder acceptance remains open. This entry
 supersedes the readiness status below. No push or founder media was used.
