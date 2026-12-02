@@ -1,5 +1,17 @@
 # Classic TODO
 
+**Readiness test rework, 2026-12-02.** Root
+`ses_dcbc4ae6effezrFXhUL17SqWBG` owns the bounded correction after signed
+`6533582` failed validation. The four changed test files preserve behavior
+assertions and wait for the actual completed cut lookup. Corrected focused
+verification passes 19 tests with zero skips; controller code is unchanged.
+Use `.audit/intel-readiness-parent-handoff.md` for the final signed candidate,
+corrected affected/default full results and independent exact-SHA QA/QC.
+Inherited failed runs remain evidence and are not final readiness results.
+Next owner is the parent for PO signoff, then the additional fresh senior-dev
+deslop sprint and authorized integration/push. Reverify any changed candidate.
+This root does not push or record acceptance. Founder acceptance stays open.
+
 **Readiness closeout, 2026-12-02.** Root
 `ses_dce3df18dffeCf5XLBoCbrV5Dw` continues `0347830` with signed code
 candidate `3aa4c382920ec901097df34f5f5e4fd4034d76d7`. Clean again,

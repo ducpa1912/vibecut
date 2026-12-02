@@ -31,7 +31,7 @@ def test_the_badge_is_styled_by_status():
 
 def test_opening_a_job_repaints_the_badge_from_the_flag():
     script = (ROOT / "static" / "classic" / "app.js").read_text(encoding="utf-8")
-    start = script.index("function prepareResult(job)")
+    start = script.index("function prepareResult(")
     end = script.find("\n  function ", start + 10)
     body = script[start:end if end != -1 else len(script)]
     assert "warmTranslation();" in body

@@ -1,5 +1,27 @@
 # Classic memory
 
+**Intel readiness validation rework, 2026-12-02.** Fresh root
+`ses_dcbc4ae6effezrFXhUL17SqWBG` resumes signed `6533582` after collecting
+the inherited full suite and independent QA before tracked edits. That full
+run had 2202 passes, four stale-signature failures and 104 skips. Independent
+QA passed eight cases but returned ISSUES because the parent suites failed.
+The three Python source-test modules now locate `prepareResult(` without
+assuming its optional arguments. Browser request traces at both viewports
+prove that Source Clean mode ends before the cut lookup starts. The test now
+waits for that POST response to complete and retains the strict source-save
+before cut-lookup assertion. No controller or processing code changed.
+The corrected focused run passes 19 tests with zero skips. Compile, all 36
+static JavaScript files, dependency bridges and 78 runtime pins pass.
+Scoped comment review found no changes to make. Classic restarted on PID
+89978; home, health and OpenAPI return 200 and the served controller matches
+the signed source. The final signed tip, corrected affected/default full
+results, skip reasons, historical keyboard failures and exact-SHA independent
+QA/QC are recorded through `.audit/intel-readiness-parent-handoff.md`, with
+evidence under the approved temp `classic-readiness-rework` directory.
+Parent owns PO signoff, the additional fresh senior-dev deslop sprint and
+authorized integration/push. Founder acceptance remains open. This entry
+supersedes the readiness status below. No push or founder media was used.
+
 **Intel readiness closeout, 2026-12-02.** Fresh root
 `ses_dce3df18dffeCf5XLBoCbrV5Dw` resumes signed `0347830` on
 `codex/classic-intel`. The previous root, QA and QC are idle. Their terminal

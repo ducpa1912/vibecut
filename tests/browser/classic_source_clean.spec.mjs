@@ -881,6 +881,11 @@ async function run(viewport) {
   textOrder = [];
   assert(await page.locator("#clean-layers [data-clean-eye]").count() > 0,
     `${label}: no source Clean row to edit`);
+  const cutLookup = page.waitForResponse((response) =>
+    response.request().method() === "POST"
+      && new URL(response.url()).pathname === "/api/classic/jobs/j1/text"
+      && response.request().postDataJSON().clips.some((clip) => clip.role !== "source"),
+  { timeout: 30000 });
   await page.evaluate(() => {
     document.querySelector("#clean-layers [data-clean-eye]")?.click();
     document.querySelector("#source-clean-reel").click();
@@ -888,9 +893,13 @@ async function run(viewport) {
   await page.waitForFunction(() =>
     !document.body.classList.contains("source-mode"),
   null, { timeout: 30000 });
+  const cutResponse = await cutLookup;
+  assert(cutResponse.ok(), `${label}: the cut lookup failed (${cutResponse.status()})`);
+  assert(await cutResponse.finished() === null, `${label}: the cut lookup did not complete`);
   const putDone = textOrder.indexOf("source-put-done");
   const cutStart = textOrder.indexOf("cut-lookup-start");
   assert(putDone >= 0, `${label}: the pending source save never ran`);
+  assert(cutStart >= 0, `${label}: the cut lookup never ran`);
   assert(cutStart > putDone,
     `${label}: the cut lookup ran before the source save (${textOrder.join(" | ")})`);
 

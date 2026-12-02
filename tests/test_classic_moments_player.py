@@ -48,7 +48,7 @@ def test_a_new_render_clears_the_scroll_key():
 
 def test_a_new_job_resets_the_scroll_and_render_transition():
     js = script()
-    start = js.index("function prepareResult(job)")
+    start = js.index("function prepareResult(")
     block = js[start:js.index("dom.momentsFull.hidden = true", start)]
     assert "state.playerScrollKey = null;" in block
     assert "state.renderWasActive = null;" in block
