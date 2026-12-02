@@ -1,5 +1,26 @@
 # Classic memory
 
+**Intel readiness closeout, 2026-12-02.** Fresh root
+`ses_dce3df18dffeCf5XLBoCbrV5Dw` resumes signed `0347830` on
+`codex/classic-intel`. The previous root, QA and QC are idle. Their terminal
+receipts are collected. Signed code candidate
+`3aa4c382920ec901097df34f5f5e4fd4034d76d7` guards Clean again and revokes
+Source Clean ownership before cut-navigation persistence. Direct cut navigation
+acquires a token. `openJob` passes its existing token, preserving normal error
+recovery. The final controller probe passes all 32 cases. Independent browser
+additions cover recovery, same-job reopen, Home and late render responses.
+The probe's single-microtask setup and URL-update count were corrected without
+changing product code. Playwright 1.49.1 is retained without package or
+requirements changes. Final signed SHA, affected/full results, skips, keyboard
+qualification, browser restoration and independent QA/QC verdicts belong in
+`.audit/intel-readiness-parent-handoff.md` and its linked evidence. The restarted
+server returns 200 for home, health and OpenAPI. Served controller bytes match
+the signed code candidate.
+Parent owns PO signoff, the extra fresh senior-dev deslop sprint, integration
+and authorized push to `classic`. No push or founder media is part of this run.
+Founder acceptance remains open. This entry supersedes the active-work status
+in the December 1 readiness entry below.
+
 **Intel Source Clean readiness repair, 2026-12-01.** Root
 `ses_dcf9fd181ffeCQaM2HOnHL3027` owns the release blocker from `a656aa6` on
 `codex/classic-intel`. Exact file reservations are in

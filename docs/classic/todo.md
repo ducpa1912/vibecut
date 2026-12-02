@@ -1,12 +1,14 @@
 # Classic TODO
 
-**Release blocker follow-up, 2026-12-01.** Intel root
-`ses_dcf9fd181ffeCQaM2HOnHL3027` repairs the provisional-layer readiness race
-from `a656aa6`. Controller and deterministic browser regressions are reserved
-in `.audit/intel-20261201-readiness-handoff.md`. Full-suite and signed-candidate
-QA/QC closeout are in progress; see the latest `memory.md` entry for evidence.
-Next owner: parent dispatcher for exact-SHA engineering sign-off and integration.
-No push from this work unit. Founder real-media acceptance remains open.
+**Readiness closeout, 2026-12-02.** Root
+`ses_dce3df18dffeCf5XLBoCbrV5Dw` continues `0347830` with signed code
+candidate `3aa4c382920ec901097df34f5f5e4fd4034d76d7`. Clean again,
+cut navigation and positive recovery controls are the entire remaining scope.
+The controller probe passes 32 cases. Final exact-SHA QA/QC and affected/full
+results are recorded through `.audit/intel-readiness-parent-handoff.md`.
+Next owner is the parent for PO signoff, the additional fresh senior-dev
+deslop sprint, integration and authorized push to `classic`. Reverify any
+changed candidate. This dispatcher does not push. Founder acceptance stays open.
 
 **Reviewer entry point for the Intel Clean batch.** Read `d9b9718` first for
 the failing queue/reload and manual-render cases, then `bf62593` for the
