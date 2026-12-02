@@ -31,10 +31,18 @@ The controller remains
 original browser spec hash remains
 `24410c4bbd4b441e8edd38bc3c3d4cc7ba9a62a67dbcdba7f1b2a8735e6a233e`. The
 keyboard fix `da48839` and all strict keyboard and source-save-before-cut
-assertions remain intact. Fresh exact-SHA QA and QC are the next engineering
-gates. Parent owns PO signoff, the separate fresh senior-dev deslop, M1 request,
-integration and any authorized push. No founder media or push was used. Founder
-acceptance remains open. Evidence is under
+assertions remain intact. Independent QA and QC passed on signed candidate
+`4ae7d978eae24571d1c79a923ae4f871fe0fb918`. QA passed six browser modules with
+36 passes and zero failures, errors or skips. It exercised all 31 queue cases,
+Source Clean at both viewports, native Space toggle/focus, source-save-before-cut
+ordering and the empty-cut case. QC found no code blocker, verified nine signed
+commits and all six runtime-pin checks, and confirmed the live server identity.
+The 313 source/test/config hashes match the corrected validation. These are
+engineering checks, not founder acceptance. The historical empty-cut timeout
+remains unexplained, so readiness stays open for the PO's decision. Parent owns
+PO signoff, the separate fresh senior-dev deslop, M1 request, integration and
+any authorized push. No founder media or push was used. Founder acceptance
+remains open. Evidence is under
 `/private/var/folders/y4/y1fd76qj20d9vyv85v_z06cr0000gn/T/opencode/classic-readiness-empty-cut`
 and the local diagnosis is in `.audit/intel-readiness-cut-empty-diagnosis.md`.
 
