@@ -1,5 +1,41 @@
 # Classic memory
 
+**Intel empty-cut readiness continuation, 2026-12-02.** A fresh root continued
+from signed `4b1bee33176763d9a1827cb199b58438a20a7ab5` in the existing Intel
+checkout. The earlier default-full run on `da48839` timed out only at
+`classic_cut_empty.spec.mjs:251`. Its retained JUnit and fixture contain no
+browser state. The exact uninstrumented browser test passed alone. A temporary
+browser probe then captured both viewports. Edit was active, the scan button
+was visible, the click reached its handler, Check returned the expected ready
+empty report, and `startTextScan()` wrote the exact status required by the
+unchanged predicate. The instrumented full run also passed. These later passes
+do not identify why the earlier run differed. That single timeout remains
+unexplained, so no product or assertion change was made.
+
+After restoring the browser spec byte-for-byte, the uninstrumented expanded
+affected set passes **64 tests, zero failures, zero errors and zero skips**.
+Default-full passes **2206 tests, zero failures, zero errors and 104 skips**.
+Ninety-two skips await real media. Twelve await optional fixtures or packages.
+All 313 recorded source/configuration hashes stayed unchanged. The four
+edition, feature, Node-options and queue-override variables were unset. The
+run also passes compile, dependency, NumPy/Torch/OpenCV/ONNX bridges, 40
+JavaScript syntax checks and diff checks. The environment uses NumPy 1.26.4,
+Torch 2.2.2, OpenCV 4.11.0 and ONNX Runtime 1.23.2.
+
+The passing uninstrumented run tested `4b1bee33176763d9a1827cb199b58438a20a7ab5`.
+The later signed tip is a docs-only descendant; the validation metadata records
+the exact tested source, tests and configuration. The controller remains
+`7df56a4bc2b7ee89ca0343a977e783d3d2c9fff02e8dee72fcfab8a915b52338`, and the
+original browser spec hash remains
+`24410c4bbd4b441e8edd38bc3c3d4cc7ba9a62a67dbcdba7f1b2a8735e6a233e`. The
+keyboard fix `da48839` and all strict keyboard and source-save-before-cut
+assertions remain intact. Fresh exact-SHA QA and QC are the next engineering
+gates. Parent owns PO signoff, the separate fresh senior-dev deslop, M1 request,
+integration and any authorized push. No founder media or push was used. Founder
+acceptance remains open. Evidence is under
+`/private/var/folders/y4/y1fd76qj20d9vyv85v_z06cr0000gn/T/opencode/classic-readiness-empty-cut`
+and the local diagnosis is in `.audit/intel-readiness-cut-empty-diagnosis.md`.
+
 **Intel keyboard readiness continuation, 2026-12-02.** Fresh root
 `ses_dcb93fdbfffeSjN5BMwbMOYGMX` continues signed
 `5919114b40f2b8194406845c29edc9a3be37f6b8` in the existing Intel worktree.
