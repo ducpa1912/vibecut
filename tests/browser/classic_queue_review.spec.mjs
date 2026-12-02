@@ -5,7 +5,8 @@ import { join } from "node:path";
 
 const base = String(process.env.CLASSIC_BASE_URL || "").replace(/\/$/, "");
 const scenario = process.env.CLASSIC_QUEUE_SCENARIO || "prepared";
-const readinessScenario = /^(loading-|lookup-failed-|check-|overlap-|aba-)/.test(scenario);
+const navigationScenario = scenario.startsWith("navigation-");
+const readinessScenario = navigationScenario || /^(loading-|lookup-|check-|overlap-|aba-|clean-again-stale)/.test(scenario);
 const output = process.env.CLASSIC_SHOT_DIR || "";
 if (!base || !process.env.PLAYWRIGHT_MODULE) process.exit(2);
 let chromium;
@@ -50,6 +51,7 @@ const blank = {
 };
 const reviews = new Map();
 const manualScenario = scenario === "manual" || scenario === "manual-scanned";
+const recoveredManualScenario = scenario === "check-recovers" || scenario === "lookup-recovers";
 const preparedScenario = scenario === "prepared" || scenario.startsWith("saved-");
 if (preparedScenario) reviews.set("j1", [clone(layer)]);
 if (manualScenario) reviews.set("j1", [clone(manual)]);
@@ -65,12 +67,19 @@ const failures = [];
 const errors = [];
 const observations = {};
 const pendingRoutes = [];
+let j1Opens = 0;
+let checkReads = 0;
 function deferred() {
   let resolve;
   const promise = new Promise((done) => { resolve = done; });
   return { promise, resolve };
 }
 const held = { entered: deferred(), reply: deferred(), used: false };
+const pollHeld = { entered: deferred(), reply: deferred() };
+const pendingOpen = { entered: deferred(), reply: deferred() };
+const navigationSave = { entered: deferred(), reply: deferred(), used: false };
+const navigationRender = { entered: deferred(), reply: deferred() };
+let navigationStarted = false;
 const heldSuffix = {
   job: "", check: "/check", text: "/text", render: "/clean/source",
 }[scenario.split("-").at(-1)];
@@ -88,11 +97,13 @@ function job(id) {
     id, created: 1, updated: 1, status: "source_ready", progress: 1,
     message: "Source ready", error: null, mode: "clean", analysis: null,
     source: {
-      name: `${id}.mp4`, duration: 12, width: 1280, height: 720,
+      name: scenario.startsWith("aba-") && id === "j1" && j1Opens > 1
+        ? "current-j1.mp4" : `${id}.mp4`, duration: 12, width: 1280, height: 720,
       fps: 30, has_audio: false, size: 0,
     },
     options: {}, renders: {}, artifacts: {}, artifact_ids: [],
-    classic_text: { source: { clean: readinessScenario ? [clone(layer)] : clone(reviews.get(id) || []), review_ready: true } },
+    classic_text: { source: { clean: recoveredManualScenario ? [reviewedManual(id)]
+      : readinessScenario ? [clone(layer)] : clone(reviews.get(id) || []), review_ready: true } },
   };
 }
 let browser;
@@ -121,8 +132,11 @@ if (readinessScenario || process.env.CLASSIC_QUEUE_APP_OVERRIDE) {
       open(id) { this.opens.push(openJob(id)); return this.opens.length - 1; },
       settle(index) { return this.opens[index]; },
       primary: sourceCleanPrimaryAction,
+      cleanAgain: cleanAgainSource,
       render: startSourceCleanRender,
       run: runSourceClean,
+      save: saveClassicText,
+      cut(job) { this.opens.push(prepareResult(job)); return this.opens.length - 1; },
       scanStatus: () => state.textScan?.status,
     };\n`;
     await route.fulfill({ contentType: "text/javascript", body: source.slice(0, end) + hook + source.slice(end) });
@@ -149,7 +163,14 @@ await page.route(/\/api\//, async (route) => {
     return route.fallback();
   }
   const [, id, suffix] = match;
+  if (navigationScenario && suffix === "/text" && method === "PUT"
+    && navigationStarted && !navigationSave.used) {
+    navigationSave.used = true;
+    navigationSave.entered.resolve();
+    return route.fulfill(await navigationSave.reply.promise);
+  }
   if (readinessScenario) {
+    if (!suffix && id === "j1") j1Opens += 1;
     const lookup = (!suffix || suffix === "/check" || suffix === "/text" || suffix === "/clean/source")
       && !(suffix === "/check" && method === "POST") && method !== "PUT";
     if (lookup && id === "j1" && suffix === heldSuffix && !held.used
@@ -169,12 +190,27 @@ await page.route(/\/api\//, async (route) => {
     if (lookup && scenario.startsWith("lookup-failed-") && suffix === heldSuffix) {
       return route.fulfill(json({ detail: "QA lookup unavailable" }, 503));
     }
-    if (!suffix) return route.fulfill(json(job(id)));
+    if (scenario === "lookup-recovers" && j1Opens === 1 && suffix === "/text") {
+      return route.fulfill(json({ detail: "QA saved review unavailable" }, 503));
+    }
+    if (!suffix) {
+      if (scenario === "clean-again-stale" && id === "q1") {
+        pendingOpen.entered.resolve();
+        return route.fulfill(await pendingOpen.reply.promise);
+      }
+      return route.fulfill(json(job(id)));
+    }
     if (suffix === "/check" && method === "GET") {
-      if (scenario === "check-queued" || scenario === "check-running") {
+      checkReads += 1;
+      if (scenario === "check-recovers" && checkReads > 1) {
+        pollHeld.entered.resolve();
+        return route.fulfill(await pollHeld.reply.promise);
+      }
+      if (scenario === "lookup-recovers") return route.fulfill(json(idle));
+      if (scenario === "check-queued" || scenario === "check-running" || scenario === "check-recovers") {
         // routes_check.get_check returns an active SourceReport with HTTP 202.
         return route.fulfill(json({
-          status: scenario.slice(6), complete: false, job_id: id, progress: 0,
+          status: scenario === "check-recovers" ? "queued" : scenario.slice(6), complete: false, job_id: id, progress: 0,
           message: scenario === "check-queued" ? "Queued for Check" : "Scanning for text",
           text: { present: null, confirmed: false, tracklets: 0 },
           tracklets: [], clean_prefill: [],
@@ -228,7 +264,18 @@ await page.route(/\/api\//, async (route) => {
   }
   if (suffix === "/clean/source/render" || suffix === "/render") {
     renderBodies.push({ id, path, body: request.postDataJSON() });
+    if (scenario.startsWith("navigation-cut-render")) {
+      navigationRender.entered.resolve();
+      return route.fulfill(await navigationRender.reply.promise);
+    }
     return route.fulfill(json({ status: "queued", progress: 0, message: "Queued for Clean" }, 202));
+  }
+  if (scenario === "clean-again-stale" && suffix === "/clean/source/media") {
+    return route.fulfill({ status: 200, contentType: "video/mp4", body: Buffer.from("old synthetic clean") });
+  }
+  if (scenario === "clean-again-stale" && suffix === "/clean/source") {
+    return route.fulfill(json({ status: "ready", progress: 1, path: "old-clean.mp4",
+      url: `/api/classic/jobs/${id}/clean/source/media`, message: "Ready" }));
   }
   if (suffix === "/clean/source") return route.fulfill(json({
     status: renderBodies.length ? "running" : "idle", progress: 0,
@@ -283,6 +330,20 @@ async function blocked(label) {
   check(renderBodies.length === 0 && scanStarts.length === 0,
     `${label}: premature work: renders=${renderBodies.length}, Check POSTs=${scanStarts.length}`);
 }
+async function recoveredRender() {
+  await page.waitForFunction(() => !document.querySelector("#source-clean-run").disabled
+    && !document.querySelector("#clean-phase-render").disabled);
+  observations.recovered = await visibleLayers();
+  check(observations.recovered.some((item) => item.id === "current-j1"), "Recovery lost current reviewed manual layer");
+  await page.evaluate(() => window.__classicQueueQa.primary());
+  check(scanStarts.length === 0, `Recovery started ${scanStarts.length} Check POSTs`);
+  const clean = renderBodies[0]?.body?.clean || [];
+  check(renderBodies.length === 1 && renderBodies[0].id === "j1"
+    && renderBodies[0].path.endsWith("/clean/source/render") && clean.length === 1
+    && clean[0].id === "current-j1" && JSON.stringify(clean[0].box) === JSON.stringify(manual.box)
+    && JSON.stringify(clean[0].ranges) === JSON.stringify(manual.ranges),
+  `Recovery did not render exactly the current manual layer once: ${JSON.stringify(renderBodies)}`);
+}
 try {
   if (readinessScenario) {
     await page.goto(`${base}/`, { waitUntil: "domcontentloaded" });
@@ -290,7 +351,107 @@ try {
     const activeCheck = scenario.startsWith("check-")
       ? page.waitForResponse((response) => new URL(response.url()).pathname === "/api/jobs/j1/check") : null;
     const first = await startOpen("j1");
-    if (scenario.startsWith("loading-")) {
+    if (navigationScenario) {
+      await settleOpen(first);
+      check(await page.locator("#source-clean-run").isEnabled(), "Current source render positive control is disabled");
+      const pendingRender = scenario.startsWith("navigation-cut-render");
+      if (pendingRender) {
+        await page.evaluate(() => { window.__classicQueueQa.rendering = window.__classicQueueQa.primary(); });
+        await navigationRender.entered.promise;
+        check(renderBodies.length === 1 && renderBodies[0].body.clean?.[0]?.id === "current-j1",
+          `Current source render did not post its reviewed layer: ${JSON.stringify(renderBodies)}`);
+      }
+      navigationStarted = true;
+      const cut = {
+        ...job("j1"), status: "ready", mode: "cut",
+        source: { ...job("j1").source, name: "current-cut.mp4" },
+        analysis: { scenes: [], scene_count: 0, elapsed: 0, engine: {},
+          plans: { "30": { clips: [], total: 0 } } },
+      };
+      const cutOpen = await page.evaluate((next) => {
+        window.__classicQueueQa.save();
+        return window.__classicQueueQa.cut(next);
+      }, cut);
+      await navigationSave.entered.promise;
+      observations.waitingMeta = await page.locator("#result-meta").textContent();
+      check(!observations.waitingMeta.includes("current-cut"), "Cut appeared before the source save finished");
+      await page.evaluate(async () => {
+        await window.__classicQueueQa.primary();
+        await window.__classicQueueQa.render();
+        await fetch("/api/qa/fence");
+      });
+      check(renderBodies.length === (pendingRender ? 1 : 0), "Cut save wait allowed a stale source render POST");
+      if (output) {
+        mkdirSync(output, { recursive: true });
+        await page.screenshot({ path: join(output, `${scenario}-pending.png`), fullPage: true });
+      }
+      if (pendingRender) {
+        navigationRender.reply.resolve(scenario.endsWith("-failed")
+          ? json({ detail: "Stale render failure" }, 503)
+          : json({ status: "ready", progress: 1, path: "stale-render.mp4",
+            url: "/api/classic/jobs/j1/clean/source/media", message: "Stale render success" }));
+        await page.evaluate(() => window.__classicQueueQa.rendering);
+        check(!await page.locator("#source-clean-result-actions").isVisible(), "Late render reopened the completed source result during cut navigation");
+        check(!(await page.locator("#result-view").textContent()).includes("Stale render"), "Late render changed the visible source state during cut navigation");
+      }
+      const reopen = scenario.endsWith("-reopen");
+      const home = scenario.endsWith("-home");
+      if (reopen) {
+        await settleOpen(await startOpen("j1"));
+        observations.beforeLateSave = await visibleLayers();
+        check(observations.beforeLateSave.some((item) => item.id === "current-j1"), "New source open lost its current reviewed layer");
+      } else if (home) {
+        await page.locator("#brand").click();
+        await page.locator("#ingest-view").waitFor({ state: "visible" });
+      }
+      navigationSave.reply.resolve(json(savedCut([reviewedManual("j1", "stale")])));
+      await settleOpen(cutOpen);
+      await page.evaluate(() => fetch("/api/qa/fence"));
+      observations.afterLateSave = {
+        title: await page.title(), meta: await page.locator("#result-meta").textContent(),
+        layers: await visibleLayers(), home: await page.locator("#ingest-view").isVisible(),
+        result: await page.locator("#result-view").isVisible(),
+        sourceAction: await page.locator("#source-clean-run").isVisible(),
+      };
+      if (reopen) {
+        check(observations.afterLateSave.result && observations.afterLateSave.sourceAction
+          && observations.afterLateSave.title === "j1 · VibeCut", "Late cut continuation replaced the newer source open");
+        check(JSON.stringify(observations.afterLateSave.layers) === JSON.stringify(observations.beforeLateSave),
+          `Late save cleanup discarded current source layers: ${JSON.stringify(observations.afterLateSave.layers)}`);
+        await page.evaluate(() => window.__classicQueueQa.primary());
+        check(renderBodies.length === 1 && renderBodies[0].body.clean?.[0]?.id === "current-j1",
+          `Current source render after late cleanup used stale state: ${JSON.stringify(renderBodies)}`);
+      } else if (home) {
+        check(observations.afterLateSave.home && !observations.afterLateSave.result,
+          "Late cut save continuation reopened a result after Home navigation");
+      } else {
+        check(observations.afterLateSave.result && !observations.afterLateSave.home
+          && !observations.afterLateSave.sourceAction && observations.afterLateSave.title === "current-cut · VibeCut"
+          && observations.afterLateSave.meta.includes("current-cut"),
+        `Current cut navigation did not finish after its save: ${JSON.stringify(observations.afterLateSave)}`);
+        await page.evaluate(async () => {
+          await window.__classicQueueQa.primary();
+          await window.__classicQueueQa.render();
+        });
+      }
+      check(scanStarts.length === 0 && renderBodies.length === (pendingRender || reopen ? 1 : 0),
+        `Navigation started stale work: renders=${renderBodies.length}, Check POSTs=${scanStarts.length}`);
+    } else if (scenario === "clean-again-stale") {
+      await settleOpen(first);
+      check(await page.locator("#source-clean-result-actions").isVisible(), "Completed result is not visible");
+      check(await page.locator("#source-clean-again").isEnabled(), "Ready Clean again positive control is disabled");
+      const pendingOpenIndex = await startOpen("q1");
+      await pendingOpen.entered.promise;
+      check(await page.locator("#source-clean-again").isDisabled(), "Clean again remained enabled while the next open is unresolved");
+      await page.locator("#source-clean-again").dispatchEvent("click");
+      await page.evaluate(() => window.__classicQueueQa.cleanAgain());
+      await page.evaluate(() => fetch("/api/qa/fence"));
+      check(await page.locator("#source-clean-result-actions").isVisible(), "Blocked Clean again cleared the completed result");
+      check(renderBodies.length === 0 && scanStarts.length === 0,
+        `Blocked Clean again started work: renders=${renderBodies.length}, Check POSTs=${scanStarts.length}`);
+      pendingOpen.reply.resolve(json(job("q1")));
+      await settleOpen(pendingOpenIndex);
+    } else if (scenario.startsWith("loading-")) {
       await held.entered.promise;
       await page.locator("#clean-stage").waitFor({ state: "visible" });
       await blocked(scenario);
@@ -301,14 +462,27 @@ try {
       observations.settled = await visibleLayers();
       check(observations.settled.length === 0, "Saved-empty review was replaced by provisional queue layers");
       check(renderBodies.length === 0 && scanStarts.length === 0, "Settling readiness started work");
+    } else if (scenario === "lookup-recovers") {
+      await settleOpen(first);
+      await blocked(scenario);
+      await settleOpen(await startOpen("j1"));
+      await recoveredRender();
     } else if (scenario.startsWith("lookup-failed-")) {
       await settleOpen(first);
       await blocked(scenario);
     } else if (scenario.startsWith("check-")) {
-      await activeCheck;
-      await page.waitForFunction((status) => window.__classicQueueQa.scanStatus() === status, scenario.slice(6));
+      const response = await activeCheck;
+      check(response.status() === 202, `Expected active Check HTTP 202, received ${response.status()}`);
+      await page.waitForFunction((status) => window.__classicQueueQa.scanStatus() === status,
+        scenario === "check-recovers" ? "queued" : scenario.slice(6));
       await page.locator("#clean-stage").waitFor({ state: "visible" });
       await blocked(scenario);
+      if (scenario === "check-recovers") {
+        await pollHeld.entered.promise;
+        pollHeld.reply.resolve(json(blank));
+        await settleOpen(first);
+        await recoveredRender();
+      }
     } else {
       await held.entered.promise;
       const second = await startOpen("q1");
@@ -329,9 +503,14 @@ try {
       await settleOpen(first);
       observations.afterLate = await visibleLayers();
       observations.title = await page.title();
+      const currentName = aba ? "current-j1.mp4" : `${currentId}.mp4`;
+      observations.meta = await page.locator("#result-meta").textContent();
+      observations.visibleName = await page.locator("#source-clean-name").textContent();
+      check(observations.meta.includes(currentName), `Stale open replaced source metadata: ${observations.meta}`);
+      check(await page.locator("#result-meta").isVisible(), "Source filename metadata is not visible");
       check(JSON.stringify(observations.afterLate) === JSON.stringify(observations.beforeLate),
         `Stale ${scenario} replaced current reviewed layers: ${JSON.stringify(observations.afterLate)}`);
-      check(observations.title === `${currentId} · VibeCut`, `Stale open replaced title: ${observations.title}`);
+      check(observations.title === `${currentName.replace(/\.mp4$/, "")} · VibeCut`, `Stale open replaced title: ${observations.title}`);
       check(await page.locator("#source-clean-run").isEnabled(), "Stale open blocked current reviewed render");
       await page.evaluate(() => window.__classicQueueQa.primary());
       check(scanStarts.length === 0, "Current reviewed manual path rescanned");

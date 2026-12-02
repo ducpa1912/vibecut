@@ -15,6 +15,10 @@ SPEC = ROOT / "tests" / "browser" / "classic_queue_review.spec.mjs"
     "loading-check", "loading-text", "loading-render",
     "lookup-failed-check", "lookup-failed-text", "lookup-failed-render",
     "check-queued", "check-running",
+    "check-recovers", "lookup-recovers",
+    "clean-again-stale",
+    "navigation-cut-save", "navigation-cut-render", "navigation-cut-render-failed",
+    "navigation-cut-save-reopen", "navigation-cut-save-home",
     "overlap-job", "overlap-check", "overlap-text", "overlap-render",
     "aba-job", "aba-check", "aba-text", "aba-render",
 ])

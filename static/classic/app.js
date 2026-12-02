@@ -3458,7 +3458,7 @@
         return;
       }
       if (job.status === "ready") {
-        await prepareResult(job);
+        await prepareResult(job, openSeq);
         if (state.job?.id !== job.id) return;
       } else if (CLEAN_TERMINAL.has(job.status)) {
         state.busy = false;
@@ -3975,7 +3975,7 @@
     if (dom.sourceCleanAnalysisBack) {
       dom.sourceCleanAnalysisBack.hidden = !(ready && state.sourceCleanAnalysisError);
     }
-    if (dom.sourceCleanAgain) dom.sourceCleanAgain.disabled = false;
+    if (dom.sourceCleanAgain) dom.sourceCleanAgain.disabled = !sourceCleanActionReady();
     paintCleanReviewChrome();
     paintCleanPhases();
   }
@@ -4950,6 +4950,7 @@
   }
 
   async function cleanAgainSource() {
+    if (!sourceCleanActionReady()) return;
     stopSourceReelPoll();
     const rescan = state.sourceCleanNotFound;
     state.sourceCleanNeedConfirm = false;
@@ -5191,6 +5192,7 @@
   // text/tick state so a late source PUT cannot land on the cut or preselect
   // cut rows.
   async function leaveSourceTextBeforeCut() {
+    const openSeq = state.jobOpenSeq;
     const pending = state.classicText.saveTimer;
     const inFlight = state.classicText.savePromise;
     if (pending) clearTimeout(pending);
@@ -5199,6 +5201,7 @@
       await persistClassicText(classicPlanClips());
     }
     if (inFlight) await inFlight;
+    if (openSeq !== state.jobOpenSeq) return;
     stopCleanReview();
     if (state.classicText.frameTimer) clearTimeout(state.classicText.frameTimer);
     state.classicText.frameTimer = null;
@@ -5208,17 +5211,18 @@
     renderClassicText();
   }
 
-  async function prepareResult(job) {
+  async function prepareResult(job, openSeq = ++state.jobOpenSeq) {
     const leavingSource = state.cleanScope === "source";
     const sourceJobId = leavingSource ? state.job?.id : "";
+    resetSourceCleanState();
     if (leavingSource) await leaveSourceTextBeforeCut();
+    if (openSeq !== state.jobOpenSeq) return;
     if (leavingSource && (state.job?.id !== sourceJobId || state.cleanScope !== "source")) {
       // A navigation during the flush wins; do not pull the founder back.
       return;
     }
     state.job = job;
     state.cleanScope = "cut";
-    resetSourceCleanState();
     resetCutCleanState();
     applySourceMode(false);
     applyCleanMode(false);
