@@ -1,5 +1,41 @@
 # Classic memory
 
+**Intel keyboard readiness continuation, 2026-12-02.** Fresh root
+`ses_dcb93fdbfffeSjN5BMwbMOYGMX` continues signed
+`5919114b40f2b8194406845c29edc9a3be37f6b8` in the existing Intel worktree.
+Signed keyboard correction is
+`da48839e693a4cace5108e825444d76b80d97c81`. Native traces prove timeline repaint
+redundantly moved the region manager and its children to their existing
+parents, blurring a connected enabled checkbox. With Space held, keydown
+reached the checkbox and keyup reached BODY. Two parent checks skip those
+redundant moves. The regression holds native Space across a completed frame
+request; strict toggle/focus and source-save-before-cut assertions remain.
+The unchanged inherited spec and strengthened spec both pass at both viewports.
+Forced passing traces retain one checkbox node through Space down/up. Root's
+original test set passes 19 tests. Expanded affected validation on the signed
+code passes 63 tests, zero failures/errors/skips, with all 313 recorded hashes
+unchanged. Default-full validation on the same signed code finished with
+2205 passes, one failure and 104 skips, including 92 awaiting real media.
+All 313 recorded hashes stayed unchanged. The failure is
+`test_empty_confirmed_report_renders_on_first_click`, timing out at
+`classic_cut_empty.spec.mjs:251` while waiting for the Edit scan's zero-region
+status. Its cause is not established. Source Clean passed in that full run.
+The pipeline stopped at this failure; its later checks did not run.
+Candidate remains NOT READY. A fresh root must diagnose the current-head
+empty-cut scan failure, preserve strict assertions, expand affected coverage
+to that module, and complete corrected default-full and final signed-SHA
+independent QA/QC. Earlier passing suites do not substitute.
+Compile, dependency bridges and scoped deslop/comment review pass. Classic
+restarted with the checkout venv on PID 97107; home, health and OpenAPI return
+200 and served controller bytes match signed source. The first restart used
+shared Python without uvicorn; correcting PATH needed no package/source change.
+Prior evidence and untracked `.audit` and `.archify` remain preserved. Current
+checklist is `.audit/intel-readiness-keyboard.todo.md`; evidence is under the
+approved temporary `classic-readiness-keyboard` directory. Parent owns PO
+signoff and the separately queued fresh senior-dev deslop. No push or founder
+media was used. Founder acceptance remains open. The continuation brief is
+`.audit/intel-readiness-cut-empty-next-root.md`. This entry supersedes status below.
+
 **Intel readiness validation rework, 2026-12-02.** Fresh root
 `ses_dcbc4ae6effezrFXhUL17SqWBG` resumes signed `6533582` after collecting
 the inherited full suite and independent QA test run before tracked edits.

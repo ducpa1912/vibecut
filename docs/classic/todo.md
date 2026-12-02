@@ -1,5 +1,26 @@
 # Classic TODO
 
+**Current keyboard readiness task, 2026-12-02.** Root
+`ses_dcb93fdbfffeSjN5BMwbMOYGMX` owns the remaining exact-head Source Clean
+keyboard failure from signed `5919114`. Native traces prove redundant DOM
+moves during timeline repaint caused lost focus and Space keyup on BODY.
+Signed correction `da48839e693a4cace5108e825444d76b80d97c81` skips only redundant
+parent moves and strengthens the native Space regression. Strict toggle/focus
+and source-save-before-cut assertions remain. The inherited and strengthened
+browser specs pass both viewports, root's original test set passes 19 tests,
+and signed expanded affected validation passes 63 tests with zero skips and
+unchanged recorded hashes. Default-full validation finished with 2205 passes,
+one empty-cut browser timeout and 104 skips, including 92 awaiting real media.
+The failure at `classic_cut_empty.spec.mjs:251` awaits the Edit scan's zero-region
+status; no cause is established. Source Clean passed. Candidate is not ready.
+Fresh root owns diagnosis/correction, expanded affected coverage including
+`tests/test_classic_cut_empty_browser.py`, corrected default-full validation
+and independent exact-final-signed-SHA QA/QC. See
+`.audit/intel-readiness-cut-empty-next-root.md`. Parent owns PO signoff and the additional fresh
+senior-dev deslop afterward. No push or founder media; founder acceptance stays
+open. Current evidence and reservations are in
+`.audit/intel-readiness-keyboard.todo.md`. This entry supersedes status below.
+
 **Readiness test rework, 2026-12-02.** Root
 `ses_dcbc4ae6effezrFXhUL17SqWBG` owns the bounded correction after signed
 `6533582` failed validation. The four changed test files preserve behavior
