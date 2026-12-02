@@ -23,8 +23,10 @@ JavaScript syntax checks and diff checks. The environment uses NumPy 1.26.4,
 Torch 2.2.2, OpenCV 4.11.0 and ONNX Runtime 1.23.2.
 
 The passing uninstrumented run tested `4b1bee33176763d9a1827cb199b58438a20a7ab5`.
-The later signed tip is a docs-only descendant; the validation metadata records
-the exact tested source, tests and configuration. The controller remains
+The later signed tip adds documentation, audit records and a validation helper.
+It does not change product code, tests, dependencies or runtime configuration.
+Validation metadata records the exact tested source, tests and configuration.
+The controller remains
 `7df56a4bc2b7ee89ca0343a977e783d3d2c9fff02e8dee72fcfab8a915b52338`, and the
 original browser spec hash remains
 `24410c4bbd4b441e8edd38bc3c3d4cc7ba9a62a67dbcdba7f1b2a8735e6a233e`. The

@@ -31,6 +31,7 @@
 ## Phase D — audit trail
 
 - [ ] Append decision points to `.audit/intel-readiness-cut-empty-progress.tsv`.
+- [x] Complete scoped comment review and remove the unused recorder docstring.
 - [ ] Record commands, counts, skip reasons, hashes, runtime and test artifacts in a durable handoff note.
 - [ ] Inspect terminal JUnit/JSON/logs directly; do not rely on runner summaries.
 

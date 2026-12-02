@@ -1,5 +1,3 @@
-"""Reuse the inherited recorder without overwriting its failed-run evidence."""
-
 import importlib.util
 import datetime
 import json
