@@ -33,6 +33,12 @@ that queue.
 **Docs.** Neither swarm edits `MEMORY.md`, `TODO.md`, `PLAN.md`, `PRODUCT.md`, the register or the
 report. Those are mine.
 
+## XingChi session rollover
+
+The founder reports a 100-conversation-turn limit shared by a session, its forks and its subagents. For continuation runs, create fresh top-level OpenCode sessions in the same registered worktree with `xingchi/gpt-6.1-sol#high`. Keep the dispatcher, developer and independent tester in separate roots. Start them with a new title and without a parent, fork, resume or continue option. Resume only an existing root within its own remaining budget. Swarm still defines the roles and ownership. Astra coordinates the separate sessions.
+
+Before transferring the writer role, verify the old writer has stopped. Preserve the uncommitted candidate. Give the new session its branch, base, changed files, prior findings, evidence, scope and next action. Each root owns a separate Markdown checkpoint under `docs/teams/two-po/lane-b-runs/<PR>/` in the original checkout. Write the first checkpoint on admission, update at each verdict or blocker and before ending the run. Include session ID, role, worktree/base, completed work, tests actually run, outstanding TODO and who acts next. A dispatcher reconciles late tester output even if the old dispatcher hit its cap. A queued or truncated review remains open until a tester verifies the corrected diff. Astra updates the central TODO and handoff from these checkpoints.
+
 ## Before the first brief (both sessions)
 
 1. Make one direct PO session per swarm in the shared OpenCode harness, each bound to its worktree
