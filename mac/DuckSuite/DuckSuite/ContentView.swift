@@ -4,50 +4,33 @@ import WebKit
 
 struct ContentView: View {
     @EnvironmentObject private var model: AppModel
+    @State private var showingLegacyUI = false
+
+    private var usesNativeUI: Bool { model.launchConfiguration.usesNativeUI }
 
     var body: some View {
         ZStack {
             Color(nsColor: .windowBackgroundColor)
                 .ignoresSafeArea()
 
-            if let url = model.url {
-                WebView(
-                    url: url,
-                    onImport: { mode, projectID in
-                        await model.importVideo(mode: mode, projectID: projectID)
-                    },
-                    onImportNotice: { model.notice },
-                    onDropFiles: { url, projectID in
-                        await model.importVideo(
-                            at: url,
-                            mode: projectID.isEmpty ? "new" : "scenes",
-                            projectID: projectID.isEmpty ? nil : projectID
-                        )
-                    },
-                    onRecordStart: { try await model.startRecording() },
-                    onRecordStop: { model.stopRecording() },
-                    onChooseModelFolder: { task in await model.chooseModelFolder(task) },
-                    onChooseFillModelFolder: { await model.chooseFillModelFolder() }
-                )
-            } else if let error = model.error {
-                VStack(spacing: 14) {
-                    Image(systemName: "exclamationmark.triangle")
-                        .font(.system(size: 28, weight: .medium))
-                        .foregroundStyle(.secondary)
-                    Text("DuckSuite could not start")
-                        .font(.title3.weight(.semibold))
-                    Text(error)
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: 420)
-                    Button("Try again") {
-                        model.error = nil
-                        Task { await model.start() }
-                    }
-                    .buttonStyle(.borderedProminent)
+            // Legacy mode keeps the base branch order and gets no native
+            // accessibility identifiers. Native mode checks the startup
+            // error first so a failed launch never shows the shell.
+            // Switching native -> legacy in one session only swaps this
+            // content; the window keeps its launch-mode chrome (see
+            // DuckSuiteApp) until relaunch.
+            if !usesNativeUI, let url = model.url {
+                legacyWebView(url)
+            } else if usesNativeUI, let error = model.error {
+                startupErrorView(error, nativeIdentifiers: true)
+            } else if usesNativeUI, model.url != nil, !showingLegacyUI {
+                NativeShellView {
+                    showingLegacyUI = true
                 }
-                .padding(32)
+            } else if let url = model.url {
+                legacyWebView(url)
+            } else if let error = model.error {
+                startupErrorView(error, nativeIdentifiers: false)
             } else {
                 VStack(spacing: 12) {
                     ProgressView()
@@ -57,10 +40,75 @@ struct ContentView: View {
                 }
             }
         }
-        .ignoresSafeArea(.container, edges: .top)
+        .ignoresSafeArea(.container, edges: usesNativeUI ? [] : [.top])
         .task { await model.start() }
-        .onAppear { Task { await model.start() } }
+        .onAppear {
+            if !usesNativeUI { Task { await model.start() } }
+        }
         .onDisappear { model.stop() }
+    }
+
+    private func legacyWebView(_ url: URL) -> some View {
+        WebView(
+            url: url,
+            onImport: { mode, projectID in
+                await model.importVideo(mode: mode, projectID: projectID)
+            },
+            onImportNotice: { model.notice },
+            onDropFiles: { url, projectID in
+                await model.importVideo(
+                    at: url,
+                    mode: projectID.isEmpty ? "new" : "scenes",
+                    projectID: projectID.isEmpty ? nil : projectID
+                )
+            },
+            onRecordStart: { try await model.startRecording() },
+            onRecordStop: { model.stopRecording() },
+            onChooseModelFolder: { task in await model.chooseModelFolder(task) },
+            onChooseFillModelFolder: { await model.chooseFillModelFolder() }
+        )
+        .conditionalAccessibilityIdentifier(usesNativeUI ? "native.legacy" : nil)
+    }
+
+    private func startupErrorView(_ error: String, nativeIdentifiers: Bool) -> some View {
+        VStack(spacing: 14) {
+            Image(systemName: "exclamationmark.triangle")
+                .font(.system(size: 28, weight: .medium))
+                .foregroundStyle(.secondary)
+            Text("DuckSuite could not start")
+                .font(.title3.weight(.semibold))
+            Text(error)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 420)
+                .conditionalAccessibilityIdentifier(nativeIdentifiers ? "native.startup-error" : nil)
+            Button("Try again") {
+                model.error = nil
+                Task { await model.start() }
+            }
+            .buttonStyle(.borderedProminent)
+            .conditionalAccessibilityIdentifier(nativeIdentifiers ? "native.startup-retry" : nil)
+        }
+        .padding(32)
+    }
+}
+
+private struct ConditionalAccessibilityIdentifier: ViewModifier {
+    let identifier: String?
+
+    func body(content: Content) -> some View {
+        if let identifier {
+            content.accessibilityIdentifier(identifier)
+        } else {
+            content
+        }
+    }
+}
+
+private extension View {
+    func conditionalAccessibilityIdentifier(_ identifier: String?) -> some View {
+        modifier(ConditionalAccessibilityIdentifier(identifier: identifier))
     }
 }
 
@@ -165,7 +213,7 @@ private struct WebView: NSViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
-                     initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
+                     initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor @Sendable ([URL]?) -> Void) {
             let panel = NSOpenPanel()
             panel.canChooseDirectories = parameters.allowsDirectories
             panel.allowsMultipleSelection = parameters.allowsMultipleSelection

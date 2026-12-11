@@ -5,51 +5,44 @@ import Security
 import SwiftUI
 import UniformTypeIdentifiers
 
-struct Project: Decodable, Identifiable {
-    let id: String
-    let name: String
-    let sourcePath: String
-    let sourceBytes: Int
-    let created: Double
-    let updated: Double
-
-    enum CodingKeys: String, CodingKey {
-        case id, name, created, updated
-        case sourcePath = "source_path"
-        case sourceBytes = "source_bytes"
-    }
-}
-
-private struct ProjectList: Decodable {
-    let projects: [Project]
-}
-
-private struct ProjectEnvelope: Decodable {
-    let project: Project
-}
-
 @MainActor
 final class AppModel: ObservableObject {
+    let launchConfiguration: AppLaunchConfiguration
     @Published var url: URL?
     @Published var error: String?
     @Published var projects: [Project] = []
+    @Published private(set) var selectedProject: Project?
+    @Published private(set) var settings: SettingsSnapshot?
     @Published var isImporting = false
     @Published var notice: String?
+    @Published private(set) var isLoadingProjects = false
+    @Published private(set) var isOpeningProject = false
+    @Published private(set) var dataRootPath: String?
+
+    var endpointDescription: String {
+        baseURL?.absoluteString ?? "Not connected"
+    }
 
     private var sidecar: Sidecar?
     private var baseURL: URL?
-    private var launchToken: String?
     private var dataRoot: URL?
+    private let injectedTransport: (any NativeAPITransport)?
+    private var apiClient: NativeAPIClient?
     private var isStarting = false
     private var recorder: AVAudioRecorder?
     private var recordingURL: URL?
+    private var requestTask: Task<Void, Never>?
+    private var terminationObserver: WillTerminateObserver?
 
-    init() {
-        NotificationCenter.default.addObserver(
-            forName: NSApplication.willTerminateNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
+    init(
+        configuration: AppLaunchConfiguration = .current,
+        transport: (any NativeAPITransport)? = nil
+    ) {
+        launchConfiguration = configuration
+        injectedTransport = transport
+        // Synchronous delivery (queue: nil in WillTerminateObserver): stop()
+        // finishes before NSApplication exits. A Task could run too late.
+        terminationObserver = WillTerminateObserver { [weak self] in
             MainActor.assumeIsolated { self?.stop() }
         }
     }
@@ -60,16 +53,25 @@ final class AppModel: ObservableObject {
         defer { isStarting = false }
         do {
             let token = Self.randomToken()
-            let root = try Self.dataRoot()
+            let root = try launchConfiguration.dataRoot(default: Self.defaultDataRoot())
             let sidecar = try Sidecar(token: token, dataRoot: root)
             let session = try sidecar.start()
+            let client = try NativeAPIClient(
+                baseURL: session.baseURL,
+                token: session.token,
+                session: injectedTransport ?? URLSessionNativeAPITransport()
+            )
+            try Task.checkCancellation()
             self.sidecar = sidecar
             self.baseURL = session.baseURL
-            self.launchToken = session.token
             self.dataRoot = root
+            self.dataRootPath = root.path
+            self.apiClient = client
             self.url = session.launchURL
             await loadProjects()
+            await loadSettings()
         } catch {
+            if error is CancellationError { return }
             self.error = error.localizedDescription
         }
     }
@@ -109,21 +111,73 @@ final class AppModel: ObservableObject {
     }
 
     func stop() {
+        requestTask?.cancel()
+        requestTask = nil
+        recorder?.stop()
+        recorder = nil
         sidecar?.stop()
         sidecar = nil
+        apiClient = nil
         baseURL = nil
-        launchToken = nil
+        dataRoot = nil
+        dataRootPath = nil
         url = nil
+        selectedProject = nil
+        settings = nil
         error = nil
     }
 
     func loadProjects() async {
+        guard let apiClient else { return }
+        isLoadingProjects = true
+        defer { isLoadingProjects = false }
         do {
-            let data = try await request(path: "api/projects")
-            projects = try JSONDecoder().decode(ProjectList.self, from: data).projects
+            projects = try await apiClient.listProjects()
+            if let selectedProject,
+               !projects.contains(where: { $0.id == selectedProject.id }) {
+                self.selectedProject = nil
+            }
+        } catch is CancellationError {
+            return
         } catch {
             notice = "Could not load projects: \(error.localizedDescription)"
         }
+    }
+
+    func loadSettings() async {
+        guard let apiClient else { return }
+        do {
+            settings = try await apiClient.settings()
+        } catch is CancellationError {
+            return
+        } catch {
+            notice = "Could not load local settings: \(error.localizedDescription)"
+        }
+    }
+
+    func refreshProjects() {
+        requestTask?.cancel()
+        requestTask = Task { [weak self] in
+            await self?.loadProjects()
+        }
+    }
+
+    func openProject(_ project: Project) async {
+        guard let apiClient else { return }
+        isOpeningProject = true
+        defer { isOpeningProject = false }
+        do {
+            selectedProject = try await apiClient.openProject(id: project.id)
+            notice = nil
+        } catch is CancellationError {
+            return
+        } catch {
+            notice = "Could not open \(project.name): \(error.localizedDescription)"
+        }
+    }
+
+    func showWelcome() {
+        selectedProject = nil
     }
 
     func importVideo(mode: String = "new", projectID: String? = nil) async -> Bool {
@@ -383,19 +437,13 @@ final class AppModel: ObservableObject {
         body: Data? = nil,
         timeout: TimeInterval = 60
     ) async throws -> Data {
-        guard let baseURL, let launchToken else { throw ImportError.notReady }
-        var request = URLRequest(url: baseURL.appendingPathComponent(path))
-        request.httpMethod = method
-        request.timeoutInterval = timeout
-        request.setValue("Bearer \(launchToken)", forHTTPHeaderField: "Authorization")
-        if let body {
-            request.httpBody = body
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        }
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard let http = response as? HTTPURLResponse else {
-            throw ImportError.badResponse
-        }
+        guard let apiClient else { throw ImportError.notReady }
+        let (data, http) = try await apiClient.data(
+            path: path,
+            method: method,
+            body: body,
+            timeout: timeout
+        )
         guard (200..<300).contains(http.statusCode) else {
             let detail = String(data: data, encoding: .utf8) ?? "HTTP \(http.statusCode)"
             throw ImportError.server(detail)
@@ -410,7 +458,7 @@ final class AppModel: ObservableObject {
         return bytes.map { String(format: "%02x", $0) }.joined()
     }
 
-    private static func dataRoot() throws -> URL {
+    private static func defaultDataRoot() throws -> URL {
         let support = try FileManager.default.url(
             for: .applicationSupportDirectory,
             in: .userDomainMask,
@@ -420,6 +468,30 @@ final class AppModel: ObservableObject {
         let root = support.appendingPathComponent("DuckSuite", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         return root
+    }
+}
+
+/// Owns the willTerminate observer token. Nonisolated on purpose: its deinit
+/// removes the observer, and a @MainActor deinit cannot read a non-Sendable
+/// NSObjectProtocol token. queue: nil delivers synchronously on the posting
+/// thread; NSApplication posts willTerminate on the main thread, so the
+/// handler may assume MainActor isolation. No force-unwrap, no unsafe tricks.
+final class WillTerminateObserver {
+    private let observer: NSObjectProtocol
+
+    init(
+        name: Notification.Name = NSApplication.willTerminateNotification,
+        handler: @escaping @Sendable () -> Void
+    ) {
+        observer = NotificationCenter.default.addObserver(
+            forName: name,
+            object: nil,
+            queue: nil
+        ) { _ in handler() }
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(observer)
     }
 }
 
