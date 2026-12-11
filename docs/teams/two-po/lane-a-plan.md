@@ -1,5 +1,7 @@
 # Lane A plan: hardening on files lane B doesn't hold (2026-12-01)
 
+**Superseded 2026-12-11:** Claude operates and approves this lane directly. Models and dispatch follow [operations](operations.md) step 6. The lane stays held by the founder.
+
 **Higher PO:** Claude, main PO. **Operator for now:** Astra. The founder asked Astra to run the
 Lane A OpenCode sessions because Astra has more credit.
 

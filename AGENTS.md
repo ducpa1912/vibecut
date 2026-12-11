@@ -104,11 +104,11 @@ gets its own id and its own block, even when the code lands together.
 
 ## Two feature lanes in one DuckSuite checkout (REQ-20261127-01)
 
-Claude Opus 5.5 at Medium is the main PO and owns the lane register, Git writes, integration, working docs and publication. Codex Astra 6.2 at Medium is the second PO. Astra gives final feature approval for Lane B. Claude owns integration and can return the candidate to Astra with the reason, evidence, required change and retest criteria. Each lane assigns one independent agent to all test review. Each supervises one direct PO session in the shared OpenCode harness. The founder has final authority.
+Claude leads both lanes: orchestrator, reviewer, integrator, and coder when needed. The OpenCode direct POs and dev leads report to Claude. Claude owns the lane register, Git writes, working docs, feature approval and publication (founder, 2026-12-11; this replaces the second PO). Each lane assigns one independent agent to all test review, also for code Claude writes. The founder has final authority.
 
 Before assigning work, launching/resuming a session, changing file ownership, reviewing or publishing a lane, use `docs/teams/two-po/operations.md`. Its register and release gates supersede earlier agent-folder, branch and dispatch instructions. Only the main PO changes reservations. One writer per file, including shared UI files. Reserve the exact paths before editing.
 
-Claude and Codex work in the original drop_eval/ducksuite folder on the ducksuite branch. OpenCode can edit an assigned lightweight code worktree. Run integrated checks and packaging in the original folder. Keep a single toolchain, build directory and set of app bundles there. Leave the founder’s container, media, signed builds and app window to the founder. Use the existing build environment; record new dependency needs in the lane brief. Agents never install packages in the shared venv.
+Claude works in the original drop_eval/ducksuite folder on the ducksuite branch. OpenCode can edit an assigned lightweight code worktree. Run integrated checks and packaging in the original folder. Keep a single toolchain, build directory and set of app bundles there. Leave the founder’s container, media, signed builds and app window to the founder. Use the existing build environment; record new dependency needs in the lane brief. Agents never install packages in the shared venv.
 
 ## Team
 

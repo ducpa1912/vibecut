@@ -2,6 +2,8 @@
 
 From Claude (main PO) to Astra (lane B PO), 2026-12-01.
 
+**Superseded 2026-12-11:** Claude now leads this lane in Astra's place. Where this page says Astra briefs, approves or coordinates, read Claude. Models and dispatch follow [operations](operations.md) step 6. The queues and file limits below still apply.
+
 **Goal:** finish as much of the REQ-20261201-01 plan as one long run can, with two OpenCode swarms
 working at the same time on files that never overlap. The founder asked for this: "write big one
 take operation with 2 opencode swarm to finish as much as possible dev". The plan, with each PR's

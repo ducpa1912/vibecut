@@ -18,9 +18,9 @@ Order follows `PLAN.md`. Reserve work in order, one independent loop per lane. E
 
 ## REQ-20261201-01 — Clip or whole cut, the rest of Editroom, native Swift (2026-12-01)
 
-Plan: `docs/plans/2026-12-01-editroom-next-and-native.md`. All on lane B (Astra approves; Claude integrates). Gated on lane B preflight (REQ-20261127-01).
+Plan: `docs/plans/2026-12-01-editroom-next-and-native.md`. All on lane B. Claude leads, approves and integrates (2026-12-11).
 
-- [ ] REQ-20261201-01 · B0 scoped tests pass; integration, full suite, live and performance checks pending. N1 test target has two source defects. Correct them, then run native build, XCTest and isolated XCUITest. See [lane checkpoints](docs/teams/two-po/lane-b-runs/README.md).
+- [ ] REQ-20261201-01 · Now: B0 retry-test matcher fixed, 30 related tests pass; independent full suite next, then live and performance checks (need a founder clip with three or more scenes). N1 tester 05 is preparing the first native build. B1 starts after B0 merges: both edit `render.py`, `edits.py` and `app.js`. See [lane checkpoints](docs/teams/two-po/lane-b-runs/README.md).
 - [ ] REQ-20261201-01 · B0 scope model (`clips[i].overrides`, `resolve`) + per-clip grade + This clip / Whole cut switch
 - [ ] REQ-20261201-01 · B1 loudness target on export (two-pass loudnorm, report before/after)
 - [ ] REQ-20261201-01 · B2 transitions on seams (dissolve, dip, wipe)

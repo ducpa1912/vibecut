@@ -18,7 +18,7 @@ The full contract is `AGENTS.md`. Read it first, then `PLAN.md`, `MEMORY.md`, `T
 
 ## Senior review
 
-Claude and Codex share the original ducksuite checkout and integration branch. OpenCode worktrees contain code only. Claude Opus 5.5 at Medium is the main PO. Codex Astra 6.2 at Medium owns the second feature lane. Claude coordinates reservations, integration and publication. Astra gives final feature approval for Lane B. Claude owns integration and can return the candidate to Astra with the reason, evidence, required change and retest criteria. Before reviewing a lane or handing off work, read `docs/teams/two-po/operations.md` for its ownership, session binding and approval state. Leave queueing and Git writes to the main PO; the assigned lane PO may send its approved brief to its own idle lead.
+Claude leads both lanes: orchestrator, reviewer, integrator, and coder when needed. The OpenCode direct POs and dev leads report to Claude. They run `opencode-go/muse-ember-1.1-free#high`, or `openrouter/meta/muse-ember-1.1:free#high` when that route fails. When Claude writes code, an independent tester must pass it before Claude approves it. Only Claude makes Git writes and changes reservations. OpenCode worktrees contain code only. Before reviewing a lane or handing off work, read `docs/teams/two-po/operations.md` for ownership, session binding and approval state.
 
 ## State
 

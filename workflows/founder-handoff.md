@@ -18,7 +18,7 @@ Run independent read-only reviews while the main PO builds or tests. On the shar
 
 ## Decide and continue
 
-The lane PO records the tester’s verdict and evidence per gate against the tested revision. Astra gives final feature approval for Lane B. Claude owns integration and can return the candidate to Astra with the reason, evidence, required change and retest criteria. A build error, failed required check, unresolved security finding affecting acceptance, or missing evidence for a required user outcome returns the candidate to its owner. Record the first failure even if a rerun passes. After a fix, identify the new revision and verify it before sign-off. The other lane can keep working within its reservations.
+The lane PO records the tester’s verdict and evidence per gate against the tested revision. Claude approves and integrates both lanes, or returns the candidate with the reason, evidence, required change and retest criteria. A build error, failed required check, unresolved security finding affecting acceptance, or missing evidence for a required user outcome returns the candidate to its owner. Record the first failure even if a rerun passes. After a fix, identify the new revision and verify it before sign-off. The other lane can keep working within its reservations.
 
 A native-only or footage-dependent interaction can stay on the founder list when it is supplemental to an outcome agents have already established. If that interaction is itself the acceptance criterion and agents cannot exercise it, mark that criterion blocked. Continue independent sprint work while it waits.
 
