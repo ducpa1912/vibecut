@@ -322,18 +322,6 @@ def _proof_scope(edit: dict, when: float) -> tuple[list[dict], dict]:
     }
 
 
-def _clip_index_at(edit: dict, when: float) -> int | None:
-    clips = edit.get("clips") or []
-    last_index = None
-    for index, clip in enumerate(clips):
-        if not isinstance(clip, dict):
-            continue
-        last_index = index
-        if float(clip.get("start") or 0.0) <= when < float(clip.get("end") or 0.0):
-            return index
-    return last_index
-
-
 def _proof_cache_key(
     project: dict, edit: dict, active: list[dict], clip_scope: dict, mode: str, cube=None,
 ) -> str:
@@ -1545,7 +1533,7 @@ def create_app(token: str, data_root: Path) -> FastAPI:
             raise HTTPException(status_code=404, detail="Edit not found.") from exc
         when = float(time if time is not None else (edit.get("start") or 0.0) + 0.5)
         active, clip_scope = _proof_scope(edit, when)
-        grade_clip = clip_index if clip_index is not None else _clip_index_at(edit, when)
+        grade_clip = clip_index if clip_index is not None else edits.clip_index_at_source(edit, when)
         # A proof is a detection frame: every enabled layer is blurred, so no
         # fill model runs and no fill cache is written. Off stays Off.
         from duckcore.preview import proof_layers

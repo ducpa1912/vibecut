@@ -577,13 +577,8 @@ def render_frame(
         if selected is None:
             raise edits.EditError("Clip not found.")
     else:
-        selected = next(
-            (
-                (index, item) for index, item in clip_rows
-                if float(item.get("start") or 0.0) <= requested < float(item.get("end") or 0.0)
-            ),
-            clip_rows[-1],
-        )
+        picked = edits.clip_index_at_source(edit, requested)
+        selected = next((index, item) for index, item in clip_rows if index == picked)
     clip_index, clip = selected
     cube = _grade_cubes(edit, [clip_index], Path(data_root))[clip_index]
     start = float(clip.get("start") or 0.0)

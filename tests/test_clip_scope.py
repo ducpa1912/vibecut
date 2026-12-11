@@ -261,6 +261,49 @@ def test_render_frame_infers_clip_grade_for_legacy_callers(
     assert chain.count("lut3d=") == 1
 
 
+def _with_beat_first(tmp_path: Path, edit: dict) -> dict:
+    """Put an inserted beat first. Its own 0-5 s range overlaps source time."""
+    beat = {
+        "scene": None, "kind": "media", "media": "video", "file": "story/beat.mp4",
+        "start": 0.0, "end": 5.0, "dur": 5.0,
+        "overrides": {"grade": {"look": "Teal and orange"}},
+    }
+    edit = {**edit, "clips": [beat, {"start": 0.0, "end": 1.0}, {"start": 1.0, "end": 2.0}]}
+    edits.edit_path(tmp_path, edit["project_id"], edit["id"]).write_text(
+        json.dumps(edit), encoding="utf-8",
+    )
+    return edit
+
+
+def test_clean_preview_by_source_time_skips_an_inserted_beat(tmp_path: Path, preview_case) -> None:
+    project, edit, commands, _jpeg = preview_case
+    edit = _with_beat_first(tmp_path, edit)
+
+    with TestClient(create_app("test-token", tmp_path)) as client:
+        response = client.get(
+            f"/api/projects/{project['id']}/edits/{edit['id']}/clean/preview",
+            params={"time": 1.5, "t": "test-token"},
+        )
+
+    assert response.status_code == 200, response.text
+    cube = grade.bake({"look": "Mono"}, tmp_path)
+    chain = commands[0][commands[0].index("-vf") + 1]
+    assert grade.filter_for(cube) in chain
+
+
+def test_render_frame_by_source_time_skips_an_inserted_beat(tmp_path: Path, preview_case) -> None:
+    project, edit, commands, _jpeg = preview_case
+    edit = _with_beat_first(tmp_path, edit)
+
+    render.render_frame(project, edit, tmp_path, tmp_path / "beat-preview.jpg", when=1.5)
+
+    cube = grade.bake({"look": "Mono"}, tmp_path)
+    chain = commands[0][commands[0].index("-vf") + 1]
+    assert grade.filter_for(cube) in chain
+    assert "-ss" in commands[0]
+    assert float(commands[0][commands[0].index("-ss") + 1]) >= 1.0
+
+
 # --- Fix 1: mixed grades must prepare Clean ink exactly like one grade ---
 
 _INK_META = {"width": 320, "height": 240, "fps": 30.0, "duration": 4.0}

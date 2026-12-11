@@ -638,6 +638,25 @@ GRADE_KEYS = grading.SLIDERS
 ENHANCE_KEYS = ("enabled", "sharpen")
 
 
+def clip_index_at_source(edit: dict, when: float) -> int | None:
+    """The clip that shows source time ``when``; the last clip when none does.
+
+    An inserted beat (``kind == "media"``) has its own file times, so it never
+    matches a source time.
+    """
+    rows = [
+        (index, clip) for index, clip in enumerate(edit.get("clips") or [])
+        if isinstance(clip, dict)
+        and float(clip.get("end") or 0) > float(clip.get("start") or 0)
+    ]
+    for index, clip in rows:
+        if clip.get("kind") != "media" and (
+            float(clip.get("start") or 0.0) <= when < float(clip.get("end") or 0.0)
+        ):
+            return index
+    return rows[-1][0] if rows else None
+
+
 def resolve(edit: dict, clip_index: int | None, key: str):
     """Read one visual setting from a clip override or its whole-cut value."""
     cut = edit.get("cut") or {}
