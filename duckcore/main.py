@@ -155,6 +155,10 @@ class ClipPatch(BaseModel):
     end: float | None = None
 
 
+class ClipGradePatch(BaseModel):
+    grade: dict
+
+
 class SplitClipBody(BaseModel):
     updated: float | None = None
     time: float = Field(ge=0.0)
@@ -316,6 +320,18 @@ def _proof_scope(edit: dict, when: float) -> tuple[list[dict], dict]:
         "start": round(float(clip.get("start") or 0.0), 3),
         "end": round(float(clip.get("end") or 0.0), 3),
     }
+
+
+def _clip_index_at(edit: dict, when: float) -> int | None:
+    clips = edit.get("clips") or []
+    last_index = None
+    for index, clip in enumerate(clips):
+        if not isinstance(clip, dict):
+            continue
+        last_index = index
+        if float(clip.get("start") or 0.0) <= when < float(clip.get("end") or 0.0):
+            return index
+    return last_index
 
 
 def _proof_cache_key(
@@ -1316,6 +1332,43 @@ def create_app(token: str, data_root: Path) -> FastAPI:
         edits.save_edit(edit, data_root)
         return {"edit": edit}
 
+    @app.patch("/api/projects/{project_id}/edits/{edit_id}/clips/{clip_index}/grade")
+    def patch_clip_grade(
+        project_id: str,
+        edit_id: str,
+        clip_index: int,
+        body: ClipGradePatch,
+        _: None = Depends(require_token),
+    ) -> dict:
+        try:
+            edit = edits.get_edit(data_root, project_id, edit_id)
+            edit = edits.set_clip_grade(edit, clip_index, body.grade)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="Edit not found.") from exc
+        except edits.EditError as exc:
+            status = 404 if str(exc) == "Clip not found." else 400
+            raise HTTPException(status_code=status, detail=str(exc)) from exc
+        edits.save_edit(edit, data_root)
+        return {"edit": edit}
+
+    @app.delete("/api/projects/{project_id}/edits/{edit_id}/clips/{clip_index}/grade")
+    def clear_clip_grade(
+        project_id: str,
+        edit_id: str,
+        clip_index: int,
+        _: None = Depends(require_token),
+    ) -> dict:
+        try:
+            edit = edits.get_edit(data_root, project_id, edit_id)
+            edit = edits.clear_clip_grade(edit, clip_index)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="Edit not found.") from exc
+        except edits.EditError as exc:
+            status = 404 if str(exc) == "Clip not found." else 400
+            raise HTTPException(status_code=status, detail=str(exc)) from exc
+        edits.save_edit(edit, data_root)
+        return {"edit": edit}
+
     @app.post("/api/projects/{project_id}/edits/{edit_id}/clips/{clip_index}/slip")
     def slip_clip(
         project_id: str, edit_id: str, clip_index: int, body: SlipClipBody,
@@ -1479,6 +1532,7 @@ def create_app(token: str, data_root: Path) -> FastAPI:
         time: float | None = None,
         t: str | None = None,
         mode: str = "clean",
+        clip_index: int | None = None,
     ) -> FileResponse:
         require_media(request, t)
         mode = str(mode or "clean").strip().lower()
@@ -1491,12 +1545,16 @@ def create_app(token: str, data_root: Path) -> FastAPI:
             raise HTTPException(status_code=404, detail="Edit not found.") from exc
         when = float(time if time is not None else (edit.get("start") or 0.0) + 0.5)
         active, clip_scope = _proof_scope(edit, when)
+        grade_clip = clip_index if clip_index is not None else _clip_index_at(edit, when)
         # A proof is a detection frame: every enabled layer is blurred, so no
         # fill model runs and no fill cache is written. Off stays Off.
         from duckcore.preview import proof_layers
 
         active = proof_layers(active, mode)
-        cube = grade.bake((edit.get("cut") or {}).get("grade"), data_root)
+        try:
+            cube = grade.bake(edits.resolve(edit, grade_clip, "grade"), data_root)
+        except edits.EditError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
         clean_hash = _proof_cache_key(project, edit, active, clip_scope, mode, cube)
         output = data_root / "projects" / project_id / "previews" / f"{edit_id}_{clean_hash}_v{PROOF_VERSION}_{int(when * 1000)}.jpg"
         if output.is_file():
@@ -1508,6 +1566,7 @@ def create_app(token: str, data_root: Path) -> FastAPI:
                 data_root,
                 output,
                 when=when,
+                clip_index=grade_clip,
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -2193,22 +2252,29 @@ def create_app(token: str, data_root: Path) -> FastAPI:
         except (ValueError, OSError) as exc:
             raise HTTPException(400, str(exc)) from exc
 
-    def edit_cube(project_id: str, edit_id: str):
+    def edit_cube(project_id: str, edit_id: str, clip_index: int | None = None):
         try:
             edit = edits.get_edit(data_root, project_id, edit_id)
-            return grade.bake((edit.get("cut") or {}).get("grade"), data_root)
+            return grade.bake(edits.resolve(edit, clip_index, "grade"), data_root)
         except KeyError as exc:
             raise HTTPException(404, "Edit not found.") from exc
+        except edits.EditError as exc:
+            raise HTTPException(404, str(exc)) from exc
         except (ValueError, OSError) as exc:
             raise HTTPException(400, str(exc)) from exc
 
     @app.get("/api/projects/{project_id}/edits/{edit_id}/grade/cube")
-    def grade_cube(project_id: str, edit_id: str, _: None = Depends(require_token)) -> dict:
-        return grade.payload(edit_cube(project_id, edit_id))
+    def grade_cube(
+        project_id: str,
+        edit_id: str,
+        clip_index: int | None = None,
+        _: None = Depends(require_token),
+    ) -> dict:
+        return grade.payload(edit_cube(project_id, edit_id, clip_index))
 
     @app.get("/api/projects/{project_id}/edits/{edit_id}/grade/still")
     def grade_frame(project_id: str, edit_id: str, request: Request, time: float = 0, w: int = 0,
-                    t: str | None = None) -> Response:
+                    t: str | None = None, clip_index: int | None = None) -> Response:
         require_media(request, t)
         if not 0 <= time < float("inf"):
             raise HTTPException(400, "Choose a finite source time at or after zero.")
@@ -2216,7 +2282,7 @@ def create_app(token: str, data_root: Path) -> FastAPI:
             project = store.get(project_id)
         except KeyError as exc:
             raise HTTPException(404, "Project not found.") from exc
-        cube = edit_cube(project_id, edit_id)
+        cube = edit_cube(project_id, edit_id, clip_index)
         command = [media.ffmpeg(), "-nostdin", "-v", "error", "-ss", str(time),
                    "-i", str(project["source_path"]), "-map", "0:v:0", "-frames:v", "1"]
         filters = [grade.filter_for(cube)] if cube else []

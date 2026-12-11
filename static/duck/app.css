@@ -2020,6 +2020,7 @@ dialog.modal .modal-body::-webkit-scrollbar-track { background: transparent; }
 .grade-grid label { display: grid; grid-template-columns: 72px minmax(0, 1fr) 34px; align-items: center; gap: 7px; font-size: 9.5px; color: var(--muted); }
 .grade-grid input { width: 100%; height: 3px; accent-color: var(--amber); }
 .grade-grid [data-grade-value] { font: 9px var(--mono); text-align: right; color: var(--ink); }
+.grade-scope { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 
 /* Cut grade: four sliders, live CSS preview, exact ffmpeg render. */
 .grade-grid { display: grid; gap: 5px; margin-bottom: 6px; }
@@ -2290,6 +2291,15 @@ canvas.timeline-wave { display:block; width:100%; height:100%; pointer-events:no
   overflow: hidden;
   text-overflow: ellipsis;
   pointer-events: none;
+}
+.clip-grade-marker {
+  position: absolute;
+  top: 2px;
+  right: 3px;
+  z-index: 3;
+  color: var(--amber-2);
+  font-size: 8px;
+  text-shadow: 0 0 2px rgba(0,0,0,.9);
 }
 @container (max-width: 66px) {
   .clip-name { display: none; }
