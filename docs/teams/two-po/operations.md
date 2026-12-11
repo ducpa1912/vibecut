@@ -21,7 +21,7 @@ The main PO edits this register before dispatch. Keep two rows. Put the detailed
 
 5. Keep one direct PO session per lane in the same OpenCode harness. Bind it to its assigned code worktree. Verify a Swarm child inherits that lane's model and effort. Record both session IDs and results before dispatch. Resume by explicit ID only. Check the service state on reconnect before resending work.
 
-6. New direct PO and dev lead sessions run `opencode-go/muse-ember-1.1-free#high`, or `openrouter/meta/muse-ember-1.1:free#high` when that route fails. Both completed a tool call on 2026-12-11. Independent testers stay on `xingchi/gpt-6.1-sol#high`, a different model family from the authors. Start each run with `build/two-po/dispatch.py`, a local script that picks the model from the role, refuses a busy worktree and creates a fresh root session. Sessions already running finish on the model they started with. Hold Muse runs on product code until the founder accepts the free edition's data terms.
+6. New direct PO and dev lead sessions run `opencode-go/muse-ember-1.1-free#high`, or `openrouter/meta/muse-ember-1.1:free#high` when that route fails. Both completed a tool call on 2026-12-11. Independent testers stay on `xingchi/gpt-6.1-sol#high`, a different model family from the authors. Start each run with `build/two-po/dispatch.py`, a local script that picks the model from the role, refuses a busy worktree and creates a fresh root session. Sessions already running finish on the model they started with. The founder approved the free edition for DuckSuite source code on 2026-12-11. Footage, secrets and founder data still stay out of every prompt.
 
 ## Review and handoff
 
