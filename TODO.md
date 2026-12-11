@@ -21,6 +21,7 @@ Order follows `PLAN.md`. Reserve work in order, one independent loop per lane. E
 Plan: `docs/plans/2026-12-01-editroom-next-and-native.md`. All on lane B. Claude leads, approves and integrates (2026-12-11).
 
 - [ ] REQ-20261201-01 · Now: B0 retry-test matcher fixed, 30 related tests pass; independent full suite next, then live and performance checks (need a founder clip with three or more scenes). N1 tester 05 is preparing the first native build. B1 starts after B0 merges: both edit `render.py`, `edits.py` and `app.js`. See [lane checkpoints](docs/teams/two-po/lane-b-runs/README.md).
+- [ ] REQ-20261126-01 · found 2026-12-11: in the current Mac app, "Import .cube" and the sound-effect file picker cannot open a file window. `runOpenPanelWith` in `ContentView.swift` misses the exact type WebKit calls (the built app lacks the selector). One-line fix is in the N1 candidate; confirm in the app after N1 merges.
 - [ ] REQ-20261201-01 · B0 scope model (`clips[i].overrides`, `resolve`) + per-clip grade + This clip / Whole cut switch
 - [ ] REQ-20261201-01 · B1 loudness target on export (two-pass loudnorm, report before/after)
 - [ ] REQ-20261201-01 · B2 transitions on seams (dissolve, dip, wipe)
