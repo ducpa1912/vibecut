@@ -34,6 +34,7 @@ const state = {
   edit: null,
   transcript: {},
   selectedScene: 0,
+  gradeScope: 'cut',
   selectedLayerId: '',
   proofTab: 'scenes',
   inspectorTab: 'clean',
@@ -324,6 +325,7 @@ async function openProject(id, { startCheck = false } = {}) {
   state.sourceMeta = data.check?.result?.meta || data.check?.source || null;
   state.lastCheckKey = checkKey();
   state.selectedScene = 0;
+  state.gradeScope = 'cut';
   state.selectedLayerId = '';
   state.proofTab = 'scenes';
   state.inspectorTab = 'clean';
@@ -370,6 +372,7 @@ async function openProject(id, { startCheck = false } = {}) {
     state.previewTime = Number(scenes[0].start || 0) + 0.1;
     state.timelineTime = sourceToTimeline(state.previewTime);
   }
+  state.gradeScope = clipHasGradeOverride() ? 'clip' : 'cut';
 
   if (startCheck && state.check?.state === 'idle') await startCheck();
 }
@@ -669,12 +672,13 @@ function frameUrl(time, projectId = state.project?.id, width = 0) {
   return mediaUrl(`/api/projects/${encodeURIComponent(projectId)}/frame`, params);
 }
 
-function cleanPreviewUrl(time, mode = 'blur') {
+function cleanPreviewUrl(time, mode = 'blur', clipIndex = gradeClipIndex()) {
   if (!state.project || !state.edit) return '';
   const params = {
     time: Math.max(0, Number(time) || 0).toFixed(3),
     v: state.cleanVersion,
   };
+  if (clipIndex >= 0) params.clip_index = clipIndex;
   if (mode === 'blur') params.mode = 'blur';
   return mediaUrl(`/api/projects/${encodeURIComponent(state.project.id)}/edits/${encodeURIComponent(state.edit.id)}/clean/preview`, params);
 }
@@ -1347,6 +1351,7 @@ async function openEditById(editId) {
     state.timelineTime = 0;
     state.previewTime = Number(data.edit.clips?.[0]?.start || 0) + 0.1;
     state.selectedScene = 0;
+    state.gradeScope = clipHasGradeOverride() ? 'clip' : 'cut';
     await ensureCleanLayers();
     await ensureCaptions();
     syncScriptStatus();
@@ -1710,8 +1715,57 @@ function layerListMarkup(active, layers, emptyText = 'No text detected in this s
   </div>`;
 }
 
-function gradeOf() {
-  const grade = state.edit?.cut?.grade || {};
+function gradeOf(clipIndex) {
+  if (clipIndex !== undefined) return gradeSettings(resolve(state.edit, clipIndex, 'grade'));
+  const shown = state.gradeScope === 'clip' ? shownGradeClipIndex() : null;
+  return gradeSettings(resolve(state.edit, shown, 'grade'));
+}
+
+function shownGradeClipIndex() {
+  return gradeFormClipIndex ?? gradeClipIndex();
+}
+
+function shownGradeOf() {
+  return gradeOf();
+}
+
+function gradeFormIsEditing() {
+  if (gradeFormEditing) return true;
+  const active = document.activeElement;
+  return Boolean(active?.dataset?.gradeNumber && active?.closest?.('[data-grade-card]'));
+}
+
+function beginGradeEdit() {
+  gradeFormEditing = true;
+}
+
+function endGradeEdit() {
+  gradeFormEditing = false;
+  return syncGradeForm();
+}
+
+// A clicked button or slider may never take focus in WKWebView, so focusout cannot
+// end its edit. Wait a tick: change and click must reach the card before it redraws.
+// The look menu stays open after pointerup; its change or focusout ends that edit.
+function releaseGradePointer(event) {
+  if (!gradeFormEditing || event.target.id === 'grade-look') return;
+  setTimeout(endGradeEdit, 0);
+}
+
+function syncGradeForm() {
+  const clipIndex = gradeClipIndex();
+  if (clipIndex === gradeFormClipIndex) return false;
+  if (gradeFormIsEditing()) return false;
+  const card = document.querySelector('[data-grade-card]');
+  if (!card) return false;
+  gradeFormClipIndex = clipIndex;
+  card.outerHTML = gradeCardMarkup();
+  populateLooks();
+  return true;
+}
+
+function gradeSettings(value) {
+  const grade = value || {};
   return {
     exposure: Number(grade.exposure || 0),
     contrast: Number(grade.contrast || 0),
@@ -1723,22 +1777,49 @@ function gradeOf() {
   };
 }
 
-function hasGrade(g = gradeOf()) {
+function resolve(edit, index, key) {
+  const overrides = index == null ? null : edit?.clips?.[index]?.overrides;
+  if (overrides && Object.prototype.hasOwnProperty.call(overrides, key)) return overrides[key];
+  return edit?.cut?.[key];
+}
+
+function gradeClipIndex() {
+  const active = storyClipAt(state.timelineTime);
+  if (active) return active.index;
+  return clipIndexForScene(currentScene(), state.selectedScene);
+}
+
+function clipHasGradeOverride(index = gradeClipIndex()) {
+  const overrides = state.edit?.clips?.[index]?.overrides;
+  return Boolean(overrides && Object.prototype.hasOwnProperty.call(overrides, 'grade'));
+}
+
+function effectiveGradeOf(index = gradeClipIndex()) {
+  return gradeSettings(resolve(state.edit, index, 'grade'));
+}
+
+function hasGrade(g = effectiveGradeOf()) {
   return ['exposure','contrast','saturation','temperature','tint'].some(key => g[key] !== 0)
     || Boolean(g.look && g.look_strength);
 }
 
-function gradePicture(time, width = 0) {
-  if (!hasGrade()) return frameUrl(time, state.project.id, width);
-  return mediaUrl(timelineApi() + '/grade/still', {time: Number(time).toFixed(3),
-    w: width || undefined, v: state.edit.updated});
+function gradePicture(time, width = 0, clipIndex = gradeClipIndex()) {
+  if (!hasGrade(effectiveGradeOf(clipIndex))) return frameUrl(time, state.project.id, width);
+  const params = {time: Number(time).toFixed(3), w: width || undefined, v: state.edit.updated};
+  if (clipIndex >= 0) params.clip_index = clipIndex;
+  return mediaUrl(timelineApi() + '/grade/still', params);
 }
 
 let disposeGrade = () => {};
 let cubeCache;
+let gradePreviewClipIndex = null;
+let gradeFormClipIndex = null;
+let gradeFormEditing = false;
 async function setupGradePreview() {
   const video = document.querySelector('video.cut-video');
-  if (!video || !hasGrade() || state.timelineVideoHidden) return;
+  const clipIndex = gradeClipIndex();
+  gradePreviewClipIndex = clipIndex;
+  if (!video || !hasGrade(effectiveGradeOf(clipIndex)) || state.timelineVideoHidden) return;
   const canvas = document.createElement('canvas');
   canvas.className = 'cut-video grade-overlay';
   canvas.style.filter = video.style.filter;
@@ -1751,7 +1832,9 @@ async function setupGradePreview() {
   video.after(poster, canvas);
   let painter, callback, still, label, disposed = false;
   const syncStill = () => {
-    if (still) still.src = gradePicture(video.readyState ? video.currentTime : state.previewTime || 0);
+    if (still) still.src = gradePicture(
+      video.readyState ? video.currentTime : state.previewTime || 0, 0, gradeClipIndex(),
+    );
   };
   function fallback() {
     if (disposed || still) return;
@@ -1791,10 +1874,14 @@ async function setupGradePreview() {
     video.removeEventListener('seeked', syncStill);
     canvas.removeEventListener('webglcontextlost', fallback);
     painter?.release();
+    canvas.remove();
+    poster.remove();
+    label?.remove();
   };
   try {
-    const key = timelineApi() + JSON.stringify(gradeOf());
-    if (cubeCache?.key !== key) cubeCache = {key, promise:api(timelineApi() + '/grade/cube')};
+    const key = timelineApi() + JSON.stringify(effectiveGradeOf(clipIndex));
+    const clipQuery = clipIndex >= 0 ? '?clip_index=' + encodeURIComponent(clipIndex) : '';
+    if (cubeCache?.key !== key) cubeCache = {key, promise:api(timelineApi() + '/grade/cube' + clipQuery)};
     const payload = await cubeCache.promise;
     if (disposed) return;
     painter = gradePainter(canvas,payload);
@@ -1806,6 +1893,14 @@ async function setupGradePreview() {
   } catch {
     if (!disposed) { cubeCache = null; fallback(); }
   }
+}
+
+function refreshGradePreview() {
+  const clipIndex = gradeClipIndex();
+  if (clipIndex === gradePreviewClipIndex) return;
+  disposeGrade();
+  disposeGrade = () => {};
+  setupGradePreview();
 }
 
 let copiedGrade;
@@ -1896,18 +1991,116 @@ async function saveCut(patch) {
   try {
     const data = await api(`/api/projects/${encodeURIComponent(state.project.id)}/edits/${encodeURIComponent(state.edit.id)}/cut`, { method: 'PATCH', body: JSON.stringify(cut) });
     if (state.project?.id !== data.edit.project_id || state.edit?.id !== data.edit.id) return;
-    state.edit = data.edit;
-    state.cleanVersion += 1;
-    // Every proof was drawn through the old Cut: drop them and any run.
-    state.previewCache.clear();
-    state.previewStatus.clear();
-    state.previewRun += 1;
-    state.previewRunning = false;
+    applyCutChange(data.edit);
     render();
     toast(`Cut saved · ${cutOutputLabel()}.`);
   } catch (error) {
     toast(`Cut: ${error.message}`, 'bad');
   }
+}
+
+function applyCutChange(edit) {
+  state.edit = edit;
+  state.cleanVersion += 1;
+  state.previewCache.clear();
+  state.previewStatus.clear();
+  state.previewRun += 1;
+  state.previewRunning = false;
+}
+
+async function saveGradeSettings(grade, clipIndex = shownGradeClipIndex()) {
+  if (state.gradeScope !== 'clip') {
+    await saveCut({ grade });
+    return;
+  }
+  const index = clipIndex;
+  if (index == null || index < 0 || !state.edit?.clips?.[index]) {
+    toast('Select a clip before setting its grade.', 'bad');
+    return;
+  }
+  try {
+    const data = await api(`${timelineApi()}/clips/${index}/grade`, {
+      method: 'PATCH', body: JSON.stringify({ grade }),
+    });
+    if (state.edit?.id !== data.edit.id) return;
+    applyCutChange(data.edit);
+    render();
+    toast(`Clip ${index + 1} grade saved.`);
+  } catch (error) {
+    toast(`Clip grade: ${error.message}`, 'bad');
+  }
+}
+
+async function saveGradeFromControl(target) {
+  gradeFormEditing = false;
+  if (!target.reportValidity() || target.value === '') return;
+  const key = target.dataset.grade || target.dataset.gradeNumber;
+  await saveGradeSettings({ ...shownGradeOf(), [key]: Number(target.value) }, shownGradeClipIndex());
+  syncGradeForm();
+}
+
+async function importGradeLut(file) {
+  if (!file) return;
+  const edit = state.edit;
+  const scope = state.gradeScope;
+  const clipIndex = shownGradeClipIndex();
+  const clip = scope === 'clip' ? edit?.clips?.[clipIndex] : undefined;
+  const grade = shownGradeOf();
+  try {
+    const lut = await api('/api/grade/luts/file?name=' + encodeURIComponent(file.name), {method:'POST',body:file});
+    lookCatalog = null;
+    if (edit !== state.edit || scope !== state.gradeScope
+      || (scope === 'clip' && (clipIndex == null || clipIndex < 0 || state.edit?.clips?.[clipIndex] !== clip))) {
+      gradeFormEditing = false;
+      syncGradeForm();
+      toast('The clips changed while the LUT was importing. Nothing was saved.', 'bad');
+      return;
+    }
+    await saveGradeSettings({ ...grade, look: lut.id, look_strength: 100 }, clipIndex);
+  } catch (error) { gradeFormEditing = false; syncGradeForm(); toast(error.message,'bad'); }
+}
+
+async function clearClipGrade(clipIndex = shownGradeClipIndex()) {
+  const index = clipIndex;
+  if (index == null || index < 0 || !state.edit?.clips?.[index]) return;
+  try {
+    const data = await api(`${timelineApi()}/clips/${index}/grade`, { method: 'DELETE' });
+    if (state.edit?.id !== data.edit.id) return;
+    applyCutChange(data.edit);
+    state.gradeScope = 'cut';
+    render();
+    toast('Clip grade removed. Whole-cut grade restored.');
+  } catch (error) {
+    toast(`Clip grade: ${error.message}`, 'bad');
+  }
+}
+
+function gradeCardMarkup() {
+  const clipIndex = gradeClipIndex();
+  gradeFormClipIndex = clipIndex;
+  gradeFormEditing = false;
+  const hasClip = clipIndex >= 0 && Boolean(state.edit?.clips?.[clipIndex]);
+  const hasOverride = hasClip && clipHasGradeOverride(clipIndex);
+  return `<div class="focus-card" data-grade-card data-grade-clip-index="${clipIndex}">
+      <h3>Look</h3>
+      <div class="cut-label">Apply grade to</div>
+      <div class="segmented grade-scope" role="group" aria-label="Grade scope">
+        <button class="${state.gradeScope === 'clip' ? 'is-active' : ''}" type="button" data-action="grade-scope" data-scope="clip" ${hasClip ? '' : 'disabled'} aria-pressed="${state.gradeScope === 'clip'}">This clip</button>
+        <button class="${state.gradeScope !== 'clip' ? 'is-active' : ''}" type="button" data-action="grade-scope" data-scope="cut" aria-pressed="${state.gradeScope !== 'clip'}">Whole cut</button>
+      </div>
+      ${hasClip ? `<p class="small muted">Clip ${clipIndex + 1} · ${esc(storyClipLabel(state.edit.clips[clipIndex], clipIndex))}</p>` : '<p class="small muted">No clip is selected.</p>'}
+      ${hasOverride && state.gradeScope !== 'clip' ? '<p class="small muted">Preview keeps this clip’s grade until you remove the override.</p>' : ''}
+      ${hasOverride ? '<button class="btn small" type="button" data-action="grade-back-whole">Back to whole cut</button>' : ''}
+      <label>Look <select id="grade-look"><option value="">None</option></select></label>
+      <label class="btn small">Import .cube<input type="file" id="grade-lut" accept=".cube"></label>
+      <div class="grade-grid">
+        ${[['look_strength','Strength'], ['exposure','Exposure'], ['contrast','Contrast'], ['saturation','Saturation'], ['temperature','Temperature'], ['tint','Tint']].map(([key,label]) => {
+          const min = key === 'look_strength' ? 0 : -100;
+          return `<label><span>${label}</span><input aria-label="${label}" data-grade="${key}" type="range" min="${min}" max="100" value="${gradeOf()[key]}"><input aria-label="${label} value" data-grade-number="${key}" type="number" min="${min}" max="100" value="${gradeOf()[key]}"></label>`;
+        }).join('')}
+      </div>
+      <div class="box-actions"><button class="btn small" data-action="copy-grade">Copy grade</button><button class="btn small" data-action="paste-grade" ${copiedGrade ? '' : 'disabled'}>Paste grade</button><button class="btn small" data-action="grade-reset">Reset grade</button></div>
+    </div>`;
 }
 
 function cutFocus() {
@@ -1937,18 +2130,7 @@ function cutFocus() {
       </div>
       <div class="box-actions"><button class="btn small" type="button" data-action="cut-crop">Apply crop</button><button class="btn small" type="button" data-action="cut-reset">Reset crop</button></div>
     </div>
-    <div class="focus-card">
-      <h3>Look</h3>
-      <label>Look <select id="grade-look"><option value="">None</option></select></label>
-      <label class="btn small">Import .cube<input type="file" id="grade-lut" accept=".cube"></label>
-      <div class="grade-grid">
-        ${[['look_strength','Strength'], ['exposure','Exposure'], ['contrast','Contrast'], ['saturation','Saturation'], ['temperature','Temperature'], ['tint','Tint']].map(([key,label]) => {
-          const min = key === 'look_strength' ? 0 : -100;
-          return `<label><span>${label}</span><input aria-label="${label}" data-grade="${key}" type="range" min="${min}" max="100" value="${gradeOf()[key]}"><input aria-label="${label} value" data-grade-number="${key}" type="number" min="${min}" max="100" value="${gradeOf()[key]}"></label>`;
-        }).join('')}
-      </div>
-      <div class="box-actions"><button class="btn small" data-action="copy-grade">Copy grade</button><button class="btn small" data-action="paste-grade" ${copiedGrade ? '' : 'disabled'}>Paste grade</button><button class="btn small" data-action="grade-reset">Reset grade</button></div>
-    </div>
+    ${gradeCardMarkup()}
     <div class="focus-card">
       <h3>Enhance</h3>
       ${(() => {
@@ -2702,7 +2884,7 @@ function timelineViewSeconds(total) {
   return { from: Math.max(0, center - half) * total, to: Math.min(1, center + half) * total };
 }
 
-function filmstripMarkup(clip, start, end, total) {
+function filmstripMarkup(clip, clipIndex, start, end, total) {
   if (!state.project) return '';
   if (clip.kind === 'media') {
     if (clip.media !== 'image') return '';
@@ -2722,7 +2904,7 @@ function filmstripMarkup(clip, start, end, total) {
     const left = ((time - Number(clip.start || 0)) / duration) * 100;
     const width = Math.max(1, Math.min(100 - left, (step / duration) * 100));
     state.filmRequests += 1;
-    return `<img class="film-tile" loading="lazy" decoding="async" alt="" style="left:${left.toFixed(2)}%;width:${width.toFixed(2)}%" data-film-time="${time.toFixed(3)}" src="${gradePicture(time, FILM_REQUEST_WIDTH)}">`;
+    return `<img class="film-tile" loading="lazy" decoding="async" alt="" style="left:${left.toFixed(2)}%;width:${width.toFixed(2)}%" data-film-time="${time.toFixed(3)}" src="${gradePicture(time, FILM_REQUEST_WIDTH, clipIndex)}">`;
   }).join('')}</span>`;
 }
 
@@ -2734,7 +2916,7 @@ function clipNameTag(clip, index) {
   return `<span class="clip-name">${esc(name)} · ${fmtDuration(duration)}</span>`;
 }
 
-function addFilmTile(film, left, width, time) {
+function addFilmTile(film, left, width, time, clipIndex) {
   const image = document.createElement('img');
   image.className = 'film-tile';
   image.alt = '';
@@ -2743,7 +2925,7 @@ function addFilmTile(film, left, width, time) {
   image.style.left = `${left.toFixed(2)}%`;
   image.style.width = `${width.toFixed(2)}%`;
   image.dataset.filmTime = time.toFixed(3);
-  image.src = gradePicture(time, FILM_REQUEST_WIDTH);
+  image.src = gradePicture(time, FILM_REQUEST_WIDTH, clipIndex);
   state.filmRequests += 1;
   film.appendChild(image);
 }
@@ -2774,7 +2956,7 @@ function syncFilmstrip() {
       if (have.has(key)) continue;
       have.add(key);
       const left = ((time - Number(row.clip.start || 0)) / duration) * 100;
-      addFilmTile(film, left, Math.max(1, Math.min(100 - left, (step / duration) * 100)), time);
+      addFilmTile(film, left, Math.max(1, Math.min(100 - left, (step / duration) * 100)), time, row.index);
     }
   }
 }
@@ -2874,7 +3056,10 @@ function timelinePanel() {
       <div class="timeline-tracks" style="grid-template-rows:${laneRows}">
         <div class="timeline-track video">${timelineSceneRanges().map(({clip,index,start,end}) => {
           const key = clip.kind === 'media' ? 'media:' + index : 'source';
-          return `<span class="video-clip" data-clip-index="${index}" data-action="blade-clip" data-clip="${index}" style="width:${(end-start)/total*100}%">${filmstripMarkup(clip, start, end, total)}${clip.media === 'image' ? '' : waveCanvas(key, clip.kind === 'media' ? (clip.offset || 0) : clip.start, end-start, start, state.edit.audio_source_muted ? 0 : clip.volume ?? 1, clip.file)}${clipNameTag(clip, index)}</span>`;
+          const marker = clipHasGradeOverride(index)
+            ? '<span class="clip-grade-marker" role="img" aria-label="This clip has its own grade" title="This clip has its own grade">●</span>'
+            : '';
+          return `<span class="video-clip" data-clip-index="${index}" data-action="blade-clip" data-clip="${index}" style="width:${(end-start)/total*100}%">${filmstripMarkup(clip, index, start, end, total)}${clip.media === 'image' ? '' : waveCanvas(key, clip.kind === 'media' ? (clip.offset || 0) : clip.start, end-start, start, state.edit.audio_source_muted ? 0 : clip.volume ?? 1, clip.file)}${clipNameTag(clip, index)}${marker}</span>`;
         }).join('')}</div>
         <div class="timeline-track scene">${timelineSceneRanges().map(({clip,index,start,end}) =>
           timelineBlock(start, end, total, storyClipLabel(clip,index), 'select-clip',
@@ -3188,6 +3373,8 @@ function seekToTime(time) {
   const mediaBefore = !!document.querySelector('.story-media-preview');
   state.timelineTime = Math.max(0, Math.min(total || Number(time || 0), Number(time || 0)));
   state.previewTime = timelineToSource(state.timelineTime);
+  refreshGradePreview();
+  syncGradeForm();
   const video = document.querySelector('video[data-preview]');
   if (video) {
     try { video.currentTime = state.previewTime; } catch (_) { /* metadata not ready */ }
@@ -4893,7 +5080,8 @@ async function startPreviewClean(forceSceneId = '', { mode = 'blur' } = {}) {
     state.previewStatus.set(scene.id, 'cleaning');
     updatePreviewUI();
     try {
-      const url = cleanPreviewUrl(proofTime(scene), mode);
+      const sceneIndex = scenes.indexOf(scene);
+      const url = cleanPreviewUrl(proofTime(scene), mode, clipIndexForScene(scene, sceneIndex));
       const blob = await enqueueCleanFetch(url);
       if (run !== state.previewRun) break;
       const dataUrl = await blobToDataUrl(blob);
@@ -5510,8 +5698,23 @@ document.addEventListener('keydown', (event) => {
   }
 });
 
+document.addEventListener('focusin', (event) => {
+  if (event.target.dataset?.gradeNumber) beginGradeEdit();
+});
+
+document.addEventListener('focusout', (event) => {
+  const card = event.target.closest?.('[data-grade-card]');
+  if (!card) return;
+  if (event.relatedTarget && card.contains(event.relatedTarget)) return;
+  endGradeEdit();
+});
+
+document.addEventListener('pointerup', releaseGradePointer);
+document.addEventListener('pointercancel', releaseGradePointer);
+
 document.addEventListener('pointerdown', (event) => {
   if (event.button !== 0) return;
+  if (event.target.closest?.('[data-grade-card]')) beginGradeEdit();
   const bar = event.target.closest?.('.toolbar');
   if (!bar) return;
   if (event.target.closest('button, a, input, select, textarea, [data-action]')) return;
@@ -5625,6 +5828,11 @@ document.addEventListener('click', async (event) => {
     else if (action === 'clean-remove') await removeCleanLayer(target.dataset.layer || '');
     else if (action === 'clean-all') confirmCleanAll();
     else if (action === 'clean-all-confirm') await cleanAll();
+    else if (action === 'grade-scope') {
+      state.gradeScope = target.dataset.scope === 'clip' && gradeClipIndex() >= 0 ? 'clip' : 'cut';
+      render();
+    }
+    else if (action === 'grade-back-whole') await clearClipGrade(shownGradeClipIndex());
     else if (action === 'queue-scope') { state.queueScope = state.queueScope === 'all' ? 'project' : 'all'; render(); }
     else if (action === 'proof-all') await startPreviewClean();
     else if (action === 'caption-generate') await generateCaptions();
@@ -5738,9 +5946,9 @@ document.addEventListener('click', async (event) => {
       await saveCut({ crop });
     }
     else if (action === 'cut-reset') { await saveCut({ crop: null }); }
-    else if (action === 'grade-reset') { await saveCut({ grade: { exposure: 0, contrast: 0, saturation: 0, temperature: 0 } }); }
-    else if (action === 'copy-grade') { copiedGrade = gradeOf(); render(); toast('Grade copied.'); }
-    else if (action === 'paste-grade' && copiedGrade) await saveCut({grade: copiedGrade});
+    else if (action === 'grade-reset') { await saveGradeSettings({ exposure: 0, contrast: 0, saturation: 0, temperature: 0 }, shownGradeClipIndex()); }
+    else if (action === 'copy-grade') { copiedGrade = shownGradeOf(); render(); toast('Grade copied.'); }
+    else if (action === 'paste-grade' && copiedGrade) await saveGradeSettings(copiedGrade, shownGradeClipIndex());
     else if (action === 'timeline-zoom') {
       const steps = [1, 1.5, 2, 3, 4, 6, 8, 12, 16];
       const dir = Number(target.dataset.dir || 0);
@@ -5843,22 +6051,15 @@ document.addEventListener('change', async (event) => {
     saveCut({ enhance: { enabled, sharpen } });
     return;
   }
-  if (target.id === 'grade-look') { await saveCut({grade:{...gradeOf(),look:target.value || null}}); return; }
+  if (target.id === 'grade-look') { await saveGradeSettings({...shownGradeOf(),look:target.value || null}, shownGradeClipIndex()); return; }
   if (target.id === 'grade-lut') {
     const file = target.files[0];
     if (!file) return;
-    const edit = state.edit;
-    try {
-      const lut = await api('/api/grade/luts/file?name=' + encodeURIComponent(file.name), {method:'POST',body:file});
-      lookCatalog = null;
-      if (edit === state.edit) await saveCut({grade:{...gradeOf(),look:lut.id,look_strength:100}});
-    } catch (error) { toast(error.message,'bad'); }
+    await importGradeLut(file);
     return;
   }
   if (target.dataset.grade || target.dataset.gradeNumber) {
-    if (!target.reportValidity() || target.value === '') return;
-    const key = target.dataset.grade || target.dataset.gradeNumber;
-    await saveCut({grade:{...gradeOf(),[key]:Number(target.value)}});
+    await saveGradeFromControl(target);
     return;
   }
   if (target.id === 'translation-engine') {
@@ -5931,8 +6132,13 @@ document.addEventListener('input', (event) => {
     return;
   }
   if (event.target.dataset && event.target.dataset.grade) {
+    beginGradeEdit();
     const number = event.target.closest('label')?.querySelector('[data-grade-number]');
     if (number) number.value = event.target.value;
+    return;
+  }
+  if (event.target.dataset && event.target.dataset.gradeNumber) {
+    beginGradeEdit();
     return;
   }
   if (event.target.id === 'sequence-scrub') {
@@ -6126,7 +6332,7 @@ function afterRender() {
       try { inline.currentTime = start; } catch (_) { /* metadata not ready */ }
     }
     inline.play().catch(() => {});
-    inline.addEventListener('timeupdate', () => { state.previewTime = inline.currentTime; state.timelineTime = sourceToTimeline(inline.currentTime); updateTimelinePlayhead(state.timelineTime); syncSceneForTime(); refreshTranscriptOverlay(); }, { passive: true });
+    inline.addEventListener('timeupdate', () => { state.previewTime = inline.currentTime; state.timelineTime = sourceToTimeline(inline.currentTime); refreshGradePreview(); syncGradeForm(); updateTimelinePlayhead(state.timelineTime); syncSceneForTime(); syncGradeForm(); refreshTranscriptOverlay(); }, { passive: true });
   }
   const video = document.querySelector('video[data-preview]');
   if (video) {
@@ -6139,6 +6345,8 @@ function afterRender() {
       if (!active || video.currentTime < active.clip.end) return false;
       const next = state.edit.clips[active.index + 1];
       state.timelineTime = active.start + active.clip.end - active.clip.start;
+      refreshGradePreview();
+      syncGradeForm();
       if (next) {
         state.previewTime = next.start;
         video.currentTime = next.start;
@@ -6157,8 +6365,11 @@ function afterRender() {
       if (advance() || video.seeking) return;
       state.previewTime = video.currentTime;
       state.timelineTime = sourceToTimeline(video.currentTime);
+      refreshGradePreview();
+      syncGradeForm();
       updateTimelinePlayhead(state.timelineTime);
       syncSceneForTime();
+      syncGradeForm();
       refreshTranscriptOverlay();
     }, { passive: true });
   }

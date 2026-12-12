@@ -190,7 +190,7 @@ def test_a_refill_draws_only_the_clip_that_kept_text(tmp_path, monkeypatch) -> N
 
     def recording_run(command, *args, **kwargs):
         name = Path(str(command[-1])).name
-        if re.fullmatch(r"\.ed_retry_\d{4}\.mp4", name):  # one clip file
+        if re.fullmatch(r"\.ed_retry_\d{4}_plain\.mp4", name):  # one clip file
             drawn.append(name)
         return real_run(command, *args, **kwargs)
 
@@ -202,11 +202,11 @@ def test_a_refill_draws_only_the_clip_that_kept_text(tmp_path, monkeypatch) -> N
     assert abs(media.duration(output) - 3.0) < 0.4
     # Three clips on the first pass, then only the clip the hit is in.
     assert drawn == [
-        ".ed_retry_0000.mp4", ".ed_retry_0001.mp4", ".ed_retry_0002.mp4", ".ed_retry_0001.mp4",
+        ".ed_retry_0000_plain.mp4", ".ed_retry_0001_plain.mp4", ".ed_retry_0002_plain.mp4", ".ed_retry_0001_plain.mp4",
     ]
     assert len(checks) == 2
     report = json.loads(output.with_suffix(".check.json").read_text())
     assert report["retried"] is True and report["refilled_clips"] == 1
     # No clip file is left behind.
     assert not [path for path in output.parent.glob(".ed_retry_*.mp4")
-                if re.fullmatch(r"\.ed_retry_\d{4}\.mp4", path.name)]
+                if re.fullmatch(r"\.ed_retry_\d{4}_plain\.mp4", path.name)]

@@ -638,6 +638,68 @@ GRADE_KEYS = grading.SLIDERS
 ENHANCE_KEYS = ("enabled", "sharpen")
 
 
+def clip_index_at_source(edit: dict, when: float) -> int | None:
+    """The clip that shows source time ``when``; the last clip when none does.
+
+    An inserted beat (``kind == "media"``) has its own file times, so it never
+    matches a source time.
+    """
+    rows = [
+        (index, clip) for index, clip in enumerate(edit.get("clips") or [])
+        if isinstance(clip, dict)
+        and float(clip.get("end") or 0) > float(clip.get("start") or 0)
+    ]
+    for index, clip in rows:
+        if clip.get("kind") != "media" and (
+            float(clip.get("start") or 0.0) <= when < float(clip.get("end") or 0.0)
+        ):
+            return index
+    return rows[-1][0] if rows else None
+
+
+def resolve(edit: dict, clip_index: int | None, key: str):
+    """Read one visual setting from a clip override or its whole-cut value."""
+    cut = edit.get("cut") or {}
+    if clip_index is not None:
+        clips = edit.get("clips") or []
+        if clip_index < 0 or clip_index >= len(clips):
+            raise EditError("Clip not found.")
+        clip = clips[clip_index]
+        overrides = clip.get("overrides") if isinstance(clip, dict) else None
+        if isinstance(overrides, dict) and key in overrides:
+            return overrides[key]
+    return cut.get(key)
+
+
+def set_clip_grade(edit: dict, clip_index: int, grade: dict | None) -> dict:
+    clips = edit.get("clips") or []
+    if clip_index < 0 or clip_index >= len(clips) or not isinstance(clips[clip_index], dict):
+        raise EditError("Clip not found.")
+    try:
+        normalized = grading.normalize(grade)
+    except ValueError as exc:
+        raise EditError(str(exc)) from exc
+    clip = clips[clip_index]
+    overrides = clip.setdefault("overrides", {})
+    if not isinstance(overrides, dict):
+        raise EditError("Clip overrides must be an object.")
+    overrides["grade"] = normalized
+    return edit
+
+
+def clear_clip_grade(edit: dict, clip_index: int) -> dict:
+    clips = edit.get("clips") or []
+    if clip_index < 0 or clip_index >= len(clips) or not isinstance(clips[clip_index], dict):
+        raise EditError("Clip not found.")
+    clip = clips[clip_index]
+    overrides = clip.get("overrides")
+    if isinstance(overrides, dict):
+        overrides.pop("grade", None)
+        if not overrides:
+            clip.pop("overrides", None)
+    return edit
+
+
 def set_cut(
     edit: dict, *, aspect: str = "source", fit: str = "fit",
     crop: dict | None = None, grade: dict | None = None,

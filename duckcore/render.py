@@ -121,10 +121,11 @@ def _blur_filter(
     target_fps: float,
     at: float | None = None,
     cube=_AUTO_CUBE,
+    clip_index: int | None = None,
 ) -> str:
     from duckcore.engine.textfill import mask as textmask
 
-    out_w, out_h, scale = _scale_filter(meta, target_fps, edit, cube=cube)
+    out_w, out_h, scale = _scale_filter(meta, target_fps, edit, cube=cube, clip_index=clip_index)
     width = int(meta.get("width") or 0)
     height = int(meta.get("height") or 0)
     layers = _blur_layers(edit)
@@ -207,7 +208,27 @@ def _standalone_grade_root():
     return tempfile.TemporaryDirectory(prefix="duck-grade-")
 
 
-def _picture_plan(meta: dict, edit: dict | None = None, *, cube=_AUTO_CUBE) -> dict:
+def _grade_cubes(edit: dict, clip_indices: list[int], data_root: Path) -> dict[int, Path | None]:
+    """Bake once per effective grade and share its cube across clip segments."""
+    by_grade: dict[str, Path | None] = {}
+    by_clip: dict[int, Path | None] = {}
+    for clip_index in clip_indices:
+        settings = edits.resolve(edit, clip_index, "grade")
+        key = json.dumps(grade.normalize(settings), sort_keys=True)
+        if key not in by_grade:
+            by_grade[key] = grade.bake(settings, data_root)
+        by_clip[clip_index] = by_grade[key]
+    return by_clip
+
+
+def _segment_path(output_dir: Path, edit_id: str, index: int, cube: Path | None) -> Path:
+    grade_key = cube.stem if cube is not None else "plain"
+    return output_dir / f".{edit_id}_{index:04d}_{grade_key}.mp4"
+
+
+def _picture_plan(
+    meta: dict, edit: dict | None = None, *, cube=_AUTO_CUBE, clip_index: int | None = None,
+) -> dict:
     """The render's picture filters, and where a source pixel lands in the output.
 
     One plan feeds the render's chain and the leftover check's
@@ -256,7 +277,7 @@ def _picture_plan(meta: dict, edit: dict | None = None, *, cube=_AUTO_CUBE) -> d
     if sharpen > 0:
         parts.append(f"unsharp=5:5:{sharpen / 100 * 1.5:.3f}:5:5")
     if cube is _AUTO_CUBE:
-        settings = cut.get("grade")
+        settings = edits.resolve(edit or {}, clip_index, "grade")
         cube = grade.bake(settings, _standalone_grade_root().name) if settings else None
     if cube is not None:
         parts.append(grade.filter_for(cube))
@@ -280,13 +301,16 @@ def output_fps(meta: dict) -> int:
     return 24 if abs(float(meta.get("fps") or 0.0) - 24.0) < 0.6 else 30
 
 
-def _scale_filter(meta: dict, target_fps: float, edit: dict | None = None, *, cube=_AUTO_CUBE) -> tuple[int, int, str]:
-    plan = _picture_plan(meta, edit, cube=cube)
+def _scale_filter(
+    meta: dict, target_fps: float, edit: dict | None = None, *, cube=_AUTO_CUBE,
+    clip_index: int | None = None,
+) -> tuple[int, int, str]:
+    plan = _picture_plan(meta, edit, cube=cube, clip_index=clip_index)
     parts = [*plan["parts"], "setsar=1", f"fps={target_fps}"]
     return plan["width"], plan["height"], ",".join(parts)
 
 
-def check_view(meta: dict, edit: dict | None = None, *, cube=_AUTO_CUBE):
+def check_view(meta: dict, edit: dict | None = None, *, cube=_AUTO_CUBE, clip_index: int | None = None):
     """The leftover check's view of the output, or None when it is the source.
 
     The Cut's crop, aspect, fit, enhance and grade all change the output's
@@ -295,7 +319,7 @@ def check_view(meta: dict, edit: dict | None = None, *, cube=_AUTO_CUBE):
     """
     from duckcore import ink
 
-    plan = _picture_plan(meta, edit, cube=cube)
+    plan = _picture_plan(meta, edit, cube=cube, clip_index=clip_index)
     if plan["identity"]:
         return None
     return ink.View(
@@ -337,6 +361,75 @@ def _check_output(output: Path, edit: dict, meta: dict, *, source: str,
     report["seconds"] = round(time.monotonic() - started, 1)
     remember_check_time(data_root, int(report.get("layers") or 0), report["seconds"])
     return report
+
+
+def _check_output_per_clip(
+    output: Path,
+    edit: dict,
+    meta: dict,
+    *,
+    source: str,
+    fps: float,
+    data_root: Path,
+    clip_rows: list[tuple[int, dict]],
+    cubes: dict[int, Path | None],
+) -> dict:
+    """Check each source span against the same grade used by its render segment."""
+    from duckcore import inkcheck
+
+    started = time.monotonic()
+    layers = [
+        layer for layer in edit.get("clean") or []
+        if isinstance(layer, dict) and layer.get("enabled") is not False
+        and layer.get("kind") in {"fill", "blur"}
+    ]
+    checked: set[str] = set()
+    unchecked_by_id: dict[str, dict] = {}
+    flicker: dict[str, float] = {}
+    hits: list[dict] = []
+    frames = 0
+    prior_duration = 0.0
+    for clip_index, clip in clip_rows:
+        duration = max(0.04, float(clip.get("end") or 0.0) - float(clip.get("start") or 0.0))
+        if str(clip.get("kind")) != "media":
+            prefix = []
+            if prior_duration > 0:
+                prefix = [{"kind": "media", "start": 0.0, "end": prior_duration}]
+            scoped_edit = {**edit, "clips": [*prefix, clip]}
+            report = inkcheck.check(
+                output, scoped_edit, meta, source=source, fps=fps,
+                size=check_view(meta, edit, cube=cubes[clip_index], clip_index=clip_index),
+                data_root=data_root,
+            )
+            frames += int(report.get("frames") or 0)
+            hits.extend(report.get("hits") or [])
+            for layer_id, value in (report.get("flicker") or {}).items():
+                flicker[layer_id] = max(flicker.get(layer_id, 0.0), float(value))
+            missed = {str(item.get("layer")): item for item in report.get("unchecked") or []}
+            unchecked_by_id.update(missed)
+            checked.update(str(layer.get("id")) for layer in layers if str(layer.get("id")) not in missed)
+        prior_duration += duration
+
+    unchecked = [
+        unchecked_by_id.get(str(layer.get("id")), {
+            "layer": str(layer.get("id")), "reason": "it is not in the render",
+        })
+        for layer in layers
+        if str(layer.get("id")) not in checked
+    ]
+    seconds = round(time.monotonic() - started, 1)
+    remember_check_time(data_root, len(layers), seconds)
+    return {
+        "frames": frames,
+        "hits": hits,
+        "times": sorted({item["time"] for item in hits}),
+        "flicker": flicker,
+        "flicker_limit": inkcheck.FLICKER_LIMIT,
+        "layers": len(layers),
+        "checked": len(layers) - len(unchecked),
+        "unchecked": unchecked,
+        "seconds": seconds,
+    }
 
 
 def _merge_spans(spans: list[tuple[float, float]]) -> list[dict]:
@@ -455,6 +548,7 @@ def render_frame(
     output: Path,
     *,
     when: float,
+    clip_index: int | None = None,
     progress: Callable[[float, str], None] | None = None,
     cancel_event: threading.Event | None = None,
 ) -> Path:
@@ -470,21 +564,23 @@ def render_frame(
     source = str(project["source_path"])
     meta = pipeline.probe(source)
     target_fps = output_fps(meta)
-    cube = grade.bake((edit.get("cut") or {}).get("grade"), data_root)
-    clips = [
-        clip for clip in edit.get("clips") or []
-        if float(clip.get("end") or 0) > float(clip.get("start") or 0)
+    clip_rows = [
+        (index, clip) for index, clip in enumerate(edit.get("clips") or [])
+        if isinstance(clip, dict)
+        and float(clip.get("end") or 0) > float(clip.get("start") or 0)
     ]
-    if not clips:
+    if not clip_rows:
         raise RenderError("This edit has no clips.")
     requested = max(0.0, float(when))
-    clip = next(
-        (
-            item for item in clips
-            if float(item.get("start") or 0.0) <= requested < float(item.get("end") or 0.0)
-        ),
-        clips[-1],
-    )
+    if clip_index is not None:
+        selected = next(((index, item) for index, item in clip_rows if index == clip_index), None)
+        if selected is None:
+            raise edits.EditError("Clip not found.")
+    else:
+        picked = edits.clip_index_at_source(edit, requested)
+        selected = next((index, item) for index, item in clip_rows if index == picked)
+    clip_index, clip = selected
+    cube = _grade_cubes(edit, [clip_index], Path(data_root))[clip_index]
     start = float(clip.get("start") or 0.0)
     duration = max(0.04, float(clip.get("end") or 0.0) - start)
     job_dir = Path(data_root) / "projects" / str(project["id"])
@@ -516,9 +612,10 @@ def render_frame(
         )
     input_path = Path(filled["path"]) if filled else Path(source)
     offset = requested - proof_start if filled else requested
-    out_w, out_h, scale = _scale_filter(meta, target_fps, edit, cube=cube)
+    out_w, out_h, scale = _scale_filter(meta, target_fps, edit, cube=cube, clip_index=clip_index)
     video_filter = _blur_filter(
         edit, meta, clip_start=start, target_fps=target_fps, at=requested, cube=cube,
+        clip_index=clip_index,
     )
     output = Path(output)
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -1028,8 +1125,6 @@ def render_edit(
     source = str(project["source_path"])
     meta = pipeline.probe(source)
     target_fps = output_fps(meta)
-    cube = grade.bake((edit.get("cut") or {}).get("grade"), data_root)
-    out_w, out_h, scale = _scale_filter(meta, target_fps, edit, cube=cube)
     # A refill pass counts from the first pass: the rate learns what the user waited.
     started = _started if _started is not None else time.monotonic()
     project_id = str(project["id"])
@@ -1043,32 +1138,49 @@ def render_edit(
     fill_summary = {"chosen": textfill.gpu_engine("lama", textfill.models_dir(data_root)) if device == "gpu" else "cpu",
                     "gpu_engine": "", "coreml_areas": 0, "gpu_areas": 0,
                     "fill_seconds": 0.0, "filled_clips": 0, "reused_clips": 0}
-    clips = [clip for clip in edit.get("clips") or [] if float(clip.get("end") or 0) > float(clip.get("start") or 0)]
-    if not clips:
+    clip_rows = [
+        (clip_index, clip) for clip_index, clip in enumerate(edit.get("clips") or [])
+        if isinstance(clip, dict)
+        and float(clip.get("end") or 0) > float(clip.get("start") or 0)
+    ]
+    if not clip_rows:
         raise RenderError("This edit has no clips.")
+    clips = [clip for _clip_index, clip in clip_rows]
+    cubes = _grade_cubes(edit, [clip_index for clip_index, _clip in clip_rows], Path(data_root))
+    multi_grade = len({cube.stem if cube is not None else None for cube in cubes.values()}) > 1
+    out_w, out_h = cut_size(meta, edit)
 
     layers = _fill_layers_in_view(edit, meta)
     inks: dict = {}
     strokes: dict = {}
     if check:
         # The ink is the line's own hole and the post-render check's reference.
+        # Preparation reads the source with no size, so its store key holds the
+        # source, the meta and the layer alone: no grade, no clip. One build
+        # serves every clip, mixed grades included. The per-clip check below
+        # passes no inks: inkcheck discards source-space inks for a View and
+        # rebuilds per clip through that clip's own view (its key holds the
+        # view chain, grade cube included).
         from duckcore import inkcheck
 
         if progress:
             progress(0.0, "Reading the text strokes")
         inks = inkcheck.build_inks(edit, meta, source=source, data_root=data_root)
         layers, strokes = _inked_layers(layers, inks, meta)
-    segment_key = edit["id"] if cube is None else f"{edit['id']}_{cube.stem}"
     segments: list[Path] = []
     ffmpeg = media.ffmpeg()
     try:
-        for index, clip in enumerate(clips):
+        for index, (clip_index, clip) in enumerate(clip_rows):
             check_cancel()
             start = float(clip.get("start") or 0.0)
             duration = max(0.04, float(clip.get("end") or 0.0) - start)
+            cube = cubes[clip_index]
+            scale = _scale_filter(
+                meta, target_fps, edit, cube=cube, clip_index=clip_index,
+            )[2]
             if progress:
                 progress(index / max(1, len(clips)), f"Rendering clip {index + 1}/{len(clips)}")
-            kept = output_dir / f".{segment_key}_{index:04d}.mp4"
+            kept = _segment_path(output_dir, str(edit["id"]), index, cube)
             if index in _reuse and kept.is_file():
                 # The refill does not touch this clip: its first pass stands.
                 segments.append(kept)
@@ -1077,7 +1189,7 @@ def render_edit(
                 media_path = job_dir / str(clip.get("file") or "")
                 if not media_path.is_file():
                     raise RenderError("A story beat file is missing.")
-                segment = output_dir / f".{segment_key}_{index:04d}.mp4"
+                segment = kept
                 offset = max(0.0, float(clip.get("offset") or 0.0))
                 if str(clip.get("media")) == "image":
                     command = [
@@ -1144,9 +1256,10 @@ def render_edit(
                         fill_summary["gpu_areas"] += int(filled.get("gpu_areas") or 0)
                         fill_summary["fill_seconds"] = round(
                             fill_summary["fill_seconds"] + float(filled.get("fill_seconds") or 0.0), 1)
-            segment = output_dir / f".{segment_key}_{index:04d}.mp4"
+            segment = kept
             video_filter = _blur_filter(
                 edit, meta, clip_start=start, target_fps=target_fps, cube=cube,
+                clip_index=clip_index,
             )
             if filled:
                 command = [
@@ -1219,10 +1332,20 @@ def render_edit(
         if check:
             if progress:
                 progress(0.97, "Checking every cleaned line for leftover text")
-            report = _check_output(
-                output, edit, meta, source=source, inks=inks,
-                fps=float(target_fps), data_root=Path(data_root), size=check_view(meta, edit, cube=cube),
-            )
+            if multi_grade:
+                report = _check_output_per_clip(
+                    output, edit, meta, source=source, fps=float(target_fps),
+                    data_root=Path(data_root), clip_rows=clip_rows, cubes=cubes,
+                )
+            else:
+                first_index = clip_rows[0][0]
+                report = _check_output(
+                    output, edit, meta, source=source, inks=inks,
+                    fps=float(target_fps), data_root=Path(data_root),
+                    size=check_view(
+                        meta, edit, cube=cubes[first_index], clip_index=first_index,
+                    ),
+                )
             sidecar = output.with_suffix(".check.json")
             if report.get("hits") and _retry:
                 source_fps = float(meta.get("fps") or 30.0)
