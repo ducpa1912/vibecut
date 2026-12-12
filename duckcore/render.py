@@ -228,6 +228,120 @@ def _grade_cubes(edit: dict, clip_indices: list[int], data_root: Path) -> dict[i
     return by_clip
 
 
+# xfade's name for each seam kind; a cut is a plain join.
+SEAM_FILTERS = {"dissolve": "fade", "dip": "fadeblack", "wipe": "wipeleft"}
+
+
+def clip_handles(clip: dict, source_length: float, media_length: float = 0.0) -> tuple[float, float]:
+    """Seconds of picture the clip has before its first and after its last frame."""
+    start = float(clip.get("start") or 0.0)
+    end = float(clip.get("end") or 0.0)
+    if str(clip.get("kind")) == "media":
+        if str(clip.get("media")) == "image":
+            return math.inf, math.inf
+        offset = max(0.0, float(clip.get("offset") or 0.0))
+        return offset, max(0.0, float(media_length) - offset - (end - start))
+    return max(0.0, start), max(0.0, float(source_length) - end)
+
+
+def transition_plan(clips: list[dict], handles: list[tuple[float, float]], fps: float) -> list[dict | None]:
+    """One entry per seam between ``clips[i]`` and ``clips[i + 1]``: None for a cut.
+
+    A transition is centred on the seam: it borrows ``half`` seconds of picture
+    after clip A ends and before clip B starts, so the edit keeps its length and
+    captions, Clean, voice and effects keep their times. A clip with too little
+    handle, or too short to hold the transition, gets a shorter one (whole
+    frames); ``shortened`` says so, and ``half`` 0 means it fell back to a cut.
+    """
+    plan: list[dict | None] = []
+    for index in range(len(clips) - 1):
+        seam = clips[index].get("seam")
+        kind = str(seam.get("kind") or "") if isinstance(seam, dict) else ""
+        if kind not in SEAM_FILTERS:
+            plan.append(None)
+            continue
+        try:
+            requested = max(0.0, float(seam.get("seconds") or 0.0))
+        except (TypeError, ValueError):
+            requested = 0.0
+        lengths = [
+            float(clip.get("end") or 0.0) - float(clip.get("start") or 0.0)
+            for clip in (clips[index], clips[index + 1])
+        ]
+        limit = min(
+            requested / 2,
+            handles[index][1],
+            handles[index + 1][0],
+            *(length / 2 - 0.04 for length in lengths),
+        )
+        frames = math.floor(max(0.0, limit) * fps + 1e-6)
+        half = frames / fps
+        plan.append({
+            "kind": kind,
+            "filter": SEAM_FILTERS[kind],
+            "half": half,
+            "requested": round(requested, 3),
+            "seconds": round(2 * half, 3),
+            # Rounding each half down to whole frames is not shortening.
+            "shortened": 2 * half + 2 / fps <= requested + 1e-9,
+        })
+    return plan
+
+
+def _audio_rate(path: Path) -> int | None:
+    result = subprocess.run(
+        [media.ffprobe(), "-v", "error", "-select_streams", "a:0",
+         "-show_entries", "stream=sample_rate", "-of", "csv=p=0", str(path)],
+        capture_output=True, text=True, timeout=30,
+    )
+    try:
+        return int(result.stdout.strip().split(",")[0])
+    except ValueError:
+        return None
+
+
+def _join_seam(ffmpeg: str, tail: Path, head: Path, seam: dict, segment: Path) -> None:
+    """Blend clip A's tail span into clip B's head span: one short re-encode."""
+    length = f"{2 * float(seam['half']):.6f}"
+    command = [ffmpeg, "-y", "-v", "error", "-i", str(tail), "-i", str(head)]
+    graph = [
+        "[0:v]settb=AVTB,setpts=PTS-STARTPTS[a]",
+        "[1:v]settb=AVTB,setpts=PTS-STARTPTS[b]",
+        f"[a][b]xfade=transition={seam['filter']}:duration={length}:offset=0,format=yuv420p[v]",
+    ]
+    tail_audio, head_audio = media.has_audio(tail), media.has_audio(head)
+    rate = (_audio_rate(tail) if tail_audio else None) or (_audio_rate(head) if head_audio else None) or 48000
+    if tail_audio or head_audio:
+        for label, present, stream in (("aa", tail_audio, "0:a"), ("ab", head_audio, "1:a")):
+            if present:
+                graph.append(f"[{stream}]aresample={rate},asetpts=PTS-STARTPTS[{label}]")
+            else:
+                graph.append(f"anullsrc=channel_layout=stereo:sample_rate={rate},atrim=duration={length}[{label}]")
+        graph.append(f"[aa][ab]acrossfade=d={length}[au]")
+    command += ["-filter_complex", ";".join(graph), "-map", "[v]"]
+    if tail_audio or head_audio:
+        command += ["-map", "[au]", "-c:a", "aac", "-b:a", "192k", "-ar", str(rate)]
+    command += [*_video_codec(), "-t", length, str(segment)]
+    _run(command)
+
+
+def _render_seams(clips: list[dict], meta: dict, job_dir: Path, fps: float) -> list[dict | None]:
+    """The transition plan for the clips being rendered (no probing for an all-cut edit)."""
+    if not any(
+        isinstance(clip.get("seam"), dict) and clip["seam"].get("kind") in SEAM_FILTERS
+        for clip in clips[:-1]
+    ):
+        return [None] * max(0, len(clips) - 1)
+    source_length = float(meta.get("duration") or 0.0)
+    handles = []
+    for clip in clips:
+        length = 0.0
+        if str(clip.get("kind")) == "media" and str(clip.get("media")) != "image":
+            length = media.duration(job_dir / str(clip.get("file") or ""))
+        handles.append(clip_handles(clip, source_length, length))
+    return transition_plan(clips, handles, fps)
+
+
 def _segment_path(output_dir: Path, edit_id: str, index: int, cube: Path | None) -> Path:
     grade_key = cube.stem if cube is not None else "plain"
     return output_dir / f".{edit_id}_{index:04d}_{grade_key}.mp4"
@@ -686,7 +800,16 @@ def _done_message(output: Path) -> str:
         summary = json.loads(Path(output).with_suffix(".fill.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return "Render complete"
-    return _fill_message(summary) + _loudness_message(summary.get("loudness"))
+    return (_fill_message(summary) + _transition_message(summary.get("transitions"))
+            + _loudness_message(summary.get("loudness")))
+
+
+def _transition_message(transitions: Any) -> str:
+    shortened = len((transitions or {}).get("shortened") or []) if isinstance(transitions, dict) else 0
+    if not shortened:
+        return ""
+    noun = "transition" if shortened == 1 else "transitions"
+    return f" · {shortened} {noun} shortened to fit"
 
 
 def _fill_message(summary: dict) -> str:
@@ -1202,125 +1325,157 @@ def render_edit(
         layers, strokes = _inked_layers(layers, inks, meta)
     segments: list[Path] = []
     ffmpeg = media.ffmpeg()
+    seams = _render_seams(clips, meta, job_dir, float(target_fps))
+
+    def draw(index: int, clip_index: int, clip: dict, lead: float, length: float, segment: Path) -> None:
+        """Render ``length`` seconds of the clip from ``lead`` seconds after its start."""
+        start = float(clip.get("start") or 0.0)
+        cube = cubes[clip_index]
+        if str(clip.get("kind")) == "media":
+            media_path = job_dir / str(clip.get("file") or "")
+            if not media_path.is_file():
+                raise RenderError("A story beat file is missing.")
+            scale = _scale_filter(
+                meta, target_fps, edit, cube=cube, clip_index=clip_index,
+            )[2]
+            offset = max(0.0, float(clip.get("offset") or 0.0) + lead)
+            if str(clip.get("media")) == "image":
+                command = [
+                    ffmpeg, "-y", "-v", "error",
+                    "-loop", "1", "-framerate", str(target_fps), "-i", str(media_path),
+                    "-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000",
+                    "-t", f"{length:.6f}",
+                    "-map", "0:v:0", "-map", "1:a:0",
+                    "-vf", scale,
+                    *_video_codec(), "-c:a", "aac", "-b:a", "192k",
+                    "-shortest", str(segment),
+                ]
+            else:
+                has_beat_audio = media.has_audio(media_path)
+                command = [
+                    ffmpeg, "-y", "-v", "error",
+                    "-ss", f"{offset:.6f}", "-t", f"{length:.6f}", "-i", str(media_path),
+                ]
+                if not has_beat_audio:
+                    command += [
+                        "-f", "lavfi", "-i",
+                        "anullsrc=channel_layout=stereo:sample_rate=48000",
+                    ]
+                command += ["-map", "0:v:0"]
+                command += ["-map", "0:a:0" if has_beat_audio else "1:a:0"]
+                command += [
+                    "-vf", scale,
+                    *_video_codec(), "-c:a", "aac", "-b:a", "192k",
+                    "-shortest", str(segment),
+                ]
+            _run(command)
+            return
+        span_start = start + lead
+        filled = None
+        if layers:
+            filled = textfill.prepare_span(
+                source=source,
+                meta=meta,
+                start=span_start,
+                duration=length,
+                layers=layers,
+                method="lama",
+                cache_dir=cache,
+                data_root=data_root,
+                ffmpeg=ffmpeg,
+                device=device,
+                strokes=strokes,
+                cancel_event=cancel_event,
+                progress=(
+                    (lambda fraction, message: progress(
+                        (index + max(0.0, min(1.0, float(fraction)))) / max(1, len(clips)),
+                        message,
+                    ))
+                    if progress is not None else None
+                ),
+            )
+            if filled:
+                if filled.get("cached"):
+                    fill_summary["reused_clips"] += 1
+                else:
+                    fill_summary["filled_clips"] += 1
+                    fill_summary["gpu_engine"] = filled.get("gpu_engine") or fill_summary["gpu_engine"]
+                    fill_summary["coreml_areas"] += int(filled.get("coreml_areas") or 0)
+                    fill_summary["gpu_areas"] += int(filled.get("gpu_areas") or 0)
+                    fill_summary["fill_seconds"] = round(
+                        fill_summary["fill_seconds"] + float(filled.get("fill_seconds") or 0.0), 1)
+        video_filter = _blur_filter(
+            edit, meta, clip_start=span_start, target_fps=target_fps, cube=cube,
+            clip_index=clip_index,
+        )
+        if filled:
+            command = [
+                ffmpeg, "-y", "-v", "error",
+                "-hwaccel", "none", "-i", str(filled["path"]),
+                "-ss", f"{span_start:.6f}", "-t", f"{length:.6f}", "-i", source,
+                "-map", "0:v:0", "-map", "1:a?",
+                "-vf", video_filter,
+                *_video_codec(),
+                "-c:a", "aac", "-b:a", "192k", "-shortest",
+                str(segment),
+            ]
+        else:
+            command = [
+                ffmpeg, "-y", "-v", "error",
+                "-hwaccel", "none", "-ss", f"{span_start:.6f}", "-t", f"{length:.6f}", "-i", source,
+                "-map", "0:v:0", "-map", "0:a?",
+                "-vf", video_filter,
+                *_video_codec(),
+                "-c:a", "aac", "-b:a", "192k", "-shortest",
+                str(segment),
+            ]
+        try:
+            _run(command)
+        finally:
+            if filled and filled.get("ephemeral"):
+                Path(filled["path"]).unlink(missing_ok=True)
+
     try:
         for index, (clip_index, clip) in enumerate(clip_rows):
             check_cancel()
             start = float(clip.get("start") or 0.0)
             duration = max(0.04, float(clip.get("end") or 0.0) - start)
-            cube = cubes[clip_index]
-            scale = _scale_filter(
-                meta, target_fps, edit, cube=cube, clip_index=clip_index,
-            )[2]
+            pre = seams[index - 1]["half"] if index and seams[index - 1] else 0.0
+            post = seams[index]["half"] if index < len(seams) and seams[index] else 0.0
             if progress:
                 progress(index / max(1, len(clips)), f"Rendering clip {index + 1}/{len(clips)}")
-            kept = _segment_path(output_dir, str(edit["id"]), index, cube)
+            kept = _segment_path(output_dir, str(edit["id"]), index, cubes[clip_index])
             if index in _reuse and kept.is_file():
                 # The refill does not touch this clip: its first pass stands.
                 segments.append(kept)
-                continue
-            if str(clip.get("kind")) == "media":
-                media_path = job_dir / str(clip.get("file") or "")
-                if not media_path.is_file():
-                    raise RenderError("A story beat file is missing.")
-                segment = kept
-                offset = max(0.0, float(clip.get("offset") or 0.0))
-                if str(clip.get("media")) == "image":
-                    command = [
-                        ffmpeg, "-y", "-v", "error",
-                        "-loop", "1", "-framerate", str(target_fps), "-i", str(media_path),
-                        "-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000",
-                        "-t", f"{duration:.6f}",
-                        "-map", "0:v:0", "-map", "1:a:0",
-                        "-vf", scale,
-                        *_video_codec(), "-c:a", "aac", "-b:a", "192k",
-                        "-shortest", str(segment),
-                    ]
-                else:
-                    has_beat_audio = media.has_audio(media_path)
-                    command = [
-                        ffmpeg, "-y", "-v", "error",
-                        "-ss", f"{offset:.6f}", "-t", f"{duration:.6f}", "-i", str(media_path),
-                    ]
-                    if not has_beat_audio:
-                        command += [
-                            "-f", "lavfi", "-i",
-                            "anullsrc=channel_layout=stereo:sample_rate=48000",
-                        ]
-                    command += ["-map", "0:v:0"]
-                    command += ["-map", "0:a:0" if has_beat_audio else "1:a:0"]
-                    command += [
-                        "-vf", scale,
-                        *_video_codec(), "-c:a", "aac", "-b:a", "192k",
-                        "-shortest", str(segment),
-                    ]
-                _run(command)
-                segments.append(segment)
-                continue
-            filled = None
-            if layers:
-                filled = textfill.prepare_span(
-                    source=source,
-                    meta=meta,
-                    start=start,
-                    duration=duration,
-                    layers=layers,
-                    method="lama",
-                    cache_dir=cache,
-                    data_root=data_root,
-                    ffmpeg=ffmpeg,
-                    device=device,
-                    strokes=strokes,
-                    cancel_event=cancel_event,
-                    progress=(
-                        (lambda fraction, message: progress(
-                            (index + max(0.0, min(1.0, float(fraction)))) / max(1, len(clips)),
-                            message,
-                        ))
-                        if progress is not None else None
-                    ),
-                )
-                if filled:
-                    if filled.get("cached"):
-                        fill_summary["reused_clips"] += 1
-                    else:
-                        fill_summary["filled_clips"] += 1
-                        fill_summary["gpu_engine"] = filled.get("gpu_engine") or fill_summary["gpu_engine"]
-                        fill_summary["coreml_areas"] += int(filled.get("coreml_areas") or 0)
-                        fill_summary["gpu_areas"] += int(filled.get("gpu_areas") or 0)
-                        fill_summary["fill_seconds"] = round(
-                            fill_summary["fill_seconds"] + float(filled.get("fill_seconds") or 0.0), 1)
-            segment = kept
-            video_filter = _blur_filter(
-                edit, meta, clip_start=start, target_fps=target_fps, cube=cube,
-                clip_index=clip_index,
-            )
-            if filled:
-                command = [
-                    ffmpeg, "-y", "-v", "error",
-                    "-hwaccel", "none", "-i", str(filled["path"]),
-                    "-ss", f"{start:.6f}", "-t", f"{duration:.6f}", "-i", source,
-                    "-map", "0:v:0", "-map", "1:a?",
-                    "-vf", video_filter,
-                    *_video_codec(),
-                    "-c:a", "aac", "-b:a", "192k", "-shortest",
-                    str(segment),
-                ]
             else:
-                command = [
-                    ffmpeg, "-y", "-v", "error",
-                    "-hwaccel", "none", "-ss", f"{start:.6f}", "-t", f"{duration:.6f}", "-i", source,
-                    "-map", "0:v:0", "-map", "0:a?",
-                    "-vf", video_filter,
-                    *_video_codec(),
-                    "-c:a", "aac", "-b:a", "192k", "-shortest",
-                    str(segment),
-                ]
+                draw(index, clip_index, clip, pre, duration - pre - post, kept)
+                segments.append(kept)
+            if not post:
+                continue
+            # The seam after this clip: A's tail and B's head, blended.
+            check_cancel()
+            next_index, next_clip = clip_rows[index + 1]
+            stem = output_dir / f".{edit['id']}_{index:04d}_seam"
+            tail, head = stem.with_suffix(".a.mp4"), stem.with_suffix(".b.mp4")
+            piece = stem.with_suffix(".mp4")
             try:
-                _run(command)
+                draw(index, clip_index, clip, duration - post, 2 * post, tail)
+                draw(index, next_index, next_clip, -post, 2 * post, head)
+                _join_seam(ffmpeg, tail, head, seams[index], piece)
             finally:
-                if filled and filled.get("ephemeral"):
-                    Path(filled["path"]).unlink(missing_ok=True)
-            segments.append(segment)
+                tail.unlink(missing_ok=True)
+                head.unlink(missing_ok=True)
+            segments.append(piece)
+        shortened = [
+            {"seam": index + 1, "requested": seam["requested"], "seconds": seam["seconds"]}
+            for index, seam in enumerate(seams) if seam and seam["shortened"]
+        ]
+        if any(seams):
+            fill_summary["transitions"] = {
+                "count": sum(1 for seam in seams if seam and seam["half"]),
+                "shortened": shortened,
+            }
 
         if progress:
             progress(0.96, "Joining clips")
