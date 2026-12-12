@@ -34,6 +34,8 @@ const OUT = resolve(
 const WITH_CUT = process.env.CLASSIC_REAL_CUT === "1";
 const HEADLESS = process.env.CLASSIC_HEADLESS === "1";
 const [vpW, vpH] = (process.env.CLASSIC_VIEWPORT || "1440x900").split("x").map(Number);
+const SOURCE_DOWNLOAD = "#source-clean-download[href]";
+const CUT_DOWNLOAD = "#cut-clean-download.primary[href]";
 
 function die(message, code = 1) {
   console.error(`\nFAIL: ${message}`);
@@ -82,40 +84,38 @@ async function waitFor(check, label, timeoutMs = 30 * 60 * 1000, everyMs = 1000)
   throw new Error(`${label} did not finish in ${Math.round(timeoutMs / 1000)}s`);
 }
 
-async function clickPrimary(page, runSelector, downloadSelector, label) {
+async function clickPrimary(page, label, downloadSelector) {
+  const run = page.locator(`#${label}-clean-run`);
+  const download = page.locator(downloadSelector);
+  const summary = page.locator(`#${label}-clean-summary`);
+  const sourceOutput = page.locator("#source-clean-output");
   let clicked = false;
   let clickedConfirm = false;
   const started = Date.now();
   while (Date.now() - started < 60 * 60 * 1000) {
-    if (await page.locator(downloadSelector).isVisible().catch(() => false)) return;
-    const run = page.locator(runSelector);
-    if (await run.isVisible().catch(() => false)) {
-      const text = (await run.innerText().catch(() => "")).trim();
-      const enabled = await run.isEnabled().catch(() => false);
-      if (/review/i.test(text)) {
+    if (await download.isVisible()) return;
+    if (label === "source" && await sourceOutput.isVisible()) {
+      throw new Error(`${label}: ${(await sourceOutput.innerText()).trim()}`);
+    }
+    if (await run.isVisible()) {
+      const text = (await run.innerText()).trim();
+      const enabled = await run.isEnabled();
+      if (/^review\b/i.test(text) || (!enabled && await run.getAttribute("title"))) {
         throw new Error(
-          `${label}: the scan found low-confidence text and stopped for review. `
-          + `Inspect the rail, tick the rows you want, then click the primary. `
-          + `Screenshot: ${join(OUT, `${label}-review.png`)}`,
+          `${label}: review is required. Select the rows to clean in the region list. `
+          + `Screenshot: ${join(OUT, "failure.png")}`,
         );
       }
-      if (!enabled && /clean \d+ text/i.test(text)) {
-        throw new Error(
-          `${label}: review is required. Tick at least one row in the rail, then run the command again.`,
-        );
+      const wantsConfirm = /clean \d+ text|render cut/i.test(text);
+      const wantsRetry = /^(scan again|rescan text|retry scan|retry clean)$/i.test(text);
+      if (enabled && clicked && (wantsRetry || (wantsConfirm && clickedConfirm))) {
+        const detail = await summary.isVisible() ? (await summary.innerText()).trim() : text;
+        throw new Error(`${label}: ${detail}`);
       }
-      if (/scan again|rescan/i.test(text)) {
-        throw new Error(
-          `${label}: the scan found no usable text rows. Use a clip with baked-in text.`,
-        );
-      }
-      if (enabled && !/finding text|cleaning|rendering|preparing|estimating/i.test(text)) {
-        const wantsConfirm = /clean \d+ text/i.test(text) || /render cut/i.test(text);
-        if (!clicked || (wantsConfirm && !clickedConfirm)) {
-          await run.click();
-          clicked = true;
-          clickedConfirm = clickedConfirm || wantsConfirm;
-        }
+      if (enabled && (!clicked || wantsConfirm)) {
+        await run.click();
+        clicked = true;
+        clickedConfirm = wantsConfirm;
       }
     }
     await new Promise((resolve) => setTimeout(resolve, 1000));
@@ -199,10 +199,10 @@ async function main() {
     step("Source Clean opened");
     await page.screenshot({ path: join(OUT, "01-source-clean.png"), fullPage: false });
 
-    await clickPrimary(page, "#source-clean-run", "#source-clean-download", "source");
+    await clickPrimary(page, "source", SOURCE_DOWNLOAD);
     step("source clean ready");
     await page.screenshot({ path: join(OUT, "02-source-ready.png"), fullPage: false });
-    const sourceFile = await saveDownload(page, "#source-clean-download", "source-clean.mp4");
+    const sourceFile = await saveDownload(page, SOURCE_DOWNLOAD, "source-clean.mp4");
     step("source clean downloaded", { file: sourceFile });
     report.source = { file: sourceFile, probe: probe(sourceFile) };
 
@@ -212,10 +212,10 @@ async function main() {
       await page.locator("#result-mode-clean").click();
       step("cut Clean opened");
       await page.screenshot({ path: join(OUT, "03-cut-clean.png"), fullPage: false });
-      await clickPrimary(page, "#cut-clean-run", "#cut-clean-download", "cut");
+      await clickPrimary(page, "cut", CUT_DOWNLOAD);
       step("cut clean ready");
       await page.screenshot({ path: join(OUT, "04-cut-ready.png"), fullPage: false });
-      const cutFile = await saveDownload(page, "#cut-clean-download", "cut-clean.mp4");
+      const cutFile = await saveDownload(page, CUT_DOWNLOAD, "cut-clean.mp4");
       step("cut clean downloaded", { file: cutFile });
       report.cut = { file: cutFile, probe: probe(cutFile) };
     }

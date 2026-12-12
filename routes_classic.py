@@ -659,6 +659,13 @@ def _classic_cuts(job: dict) -> dict:
     return cuts if isinstance(cuts, dict) else {}
 
 
+def _store_classic_cuts(job: dict, cuts: dict) -> None:
+    store = job.get("classic_text")
+    if not isinstance(store, dict):
+        store = {}
+    job["classic_text"] = {**store, "version": CLASSIC_TEXT_VERSION, "cuts": cuts}
+
+
 def _classic_windows(clips: list[dict]) -> list[tuple[float, float, float, float]]:
     """Each clip's place in the cut: (cut_start, cut_end, source_start, source_end)."""
     windows: list[tuple[float, float, float, float]] = []
@@ -875,10 +882,7 @@ def _mark_source_seed_error(
         row["source_clean_seed_error"] = note
         row["updated"] = round(time.time(), 3)
         cuts[key] = row
-        current_job["classic_text"] = {
-            "version": CLASSIC_TEXT_VERSION,
-            "cuts": cuts,
-        }
+        _store_classic_cuts(current_job, cuts)
 
     try:
         with _source_carry_lock(job_id):
@@ -900,10 +904,7 @@ def _clear_source_seed_error(job_id: str, key: str) -> None:
         row["source_clean_seed_error"] = ""
         row["updated"] = round(time.time(), 3)
         cuts[key] = row
-        current_job["classic_text"] = {
-            "version": CLASSIC_TEXT_VERSION,
-            "cuts": cuts,
-        }
+        _store_classic_cuts(current_job, cuts)
 
     try:
         with _source_carry_lock(job_id):
@@ -981,10 +982,7 @@ def _seed_source_clean_layers(job_id: str, clips: list[dict]) -> dict:
                 row["source_clean_seed_error"] = ""
                 row["updated"] = round(time.time(), 3)
                 cuts[key] = row
-                current_job["classic_text"] = {
-                    "version": CLASSIC_TEXT_VERSION,
-                    "cuts": cuts,
-                }
+                _store_classic_cuts(current_job, cuts)
             return
         existing = [
             dict(layer) for layer in current.get("clean") or []
@@ -1024,10 +1022,7 @@ def _seed_source_clean_layers(job_id: str, clips: list[dict]) -> dict:
                 reverse=True,
             )[:MAX_CLASSIC_CUTS]
             cuts = dict(keep)
-        current_job["classic_text"] = {
-            "version": CLASSIC_TEXT_VERSION,
-            "cuts": cuts,
-        }
+        _store_classic_cuts(current_job, cuts)
         result["added"] = added
 
     try:
@@ -1452,10 +1447,7 @@ def store_classic_cut(
                 reverse=True,
             )[:MAX_CLASSIC_CUTS]
             cuts = dict(keep)
-        job["classic_text"] = {
-            "version": CLASSIC_TEXT_VERSION,
-            "cuts": cuts,
-        }
+        _store_classic_cuts(job, cuts)
         saved.update(row)
 
     app.update_job(job_id, mutate)

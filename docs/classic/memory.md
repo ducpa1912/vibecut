@@ -2,9 +2,12 @@
 
 Durable working memory for the Classic lane. Read this before changing Clean.
 
-Last updated: 2026-11-27. Head `77f708c` is committed, signed and pushed to
-`origin/classic`. The working tree is clean. `main` was **not** merged: the
-shipped tip conflicts with `origin/main` in 58 files.
+2026-12-12 · M1 work branch `codex/classic-m1` from `5033b51`. Intel review pending.
+
+- Chromium reproduced hidden folder entry, premature Review, failed Check saved as ready, and missing prepared layers on reopen. Independent retest covered picker, drop and folder with intercepted requests. Later files continued, one prepared layer survived reload and the queue sent zero render requests.
+- A cut save erased the source review. The API regression failed before the fix and passed after. The acceptance script now distinguishes older cut downloads and reports scan and render failures.
+- Full suite 2172 passed, 104 skipped including 92 waiting for real media. Compile, JS syntax and whitespace checks passed. Restarted Classic on 8796. Home, health and OpenAPI returned 200.
+- Host MPS and ONNX CPU available. Named clip and folder still needed for actual CPU/GPU export timing, picture comparison and real queue verification. Founder verdict pending.
 
 ## Lane facts
 

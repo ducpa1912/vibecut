@@ -775,7 +775,7 @@
     state.recentOpened = readRecentOpened();
     try {
       const saved = JSON.parse(localStorage.getItem(CLEAN_BATCH_KEY) || "[]");
-      cleanBatch = Array.isArray(saved) ? saved.filter((item) => item.jobId) : [];
+      cleanBatch = Array.isArray(saved) ? saved.filter((item) => item.jobId && item.state === "Ready for review") : [];
     } catch (_) { cleanBatch = []; }
     bind();
     renderCleanBatch();
@@ -1657,17 +1657,36 @@
   const CLEAN_BATCH_KEY = "vibecut.classic.clean-review-queue";
   let cleanBatch = [];
   function saveCleanBatch() {
-    localStorage.setItem(CLEAN_BATCH_KEY, JSON.stringify(cleanBatch.map(({ file, ...item }) => item)));
+    try {
+      const completed = cleanBatch.filter((item) => item.state === "Ready for review");
+      localStorage.setItem(CLEAN_BATCH_KEY, JSON.stringify(completed.map(({ file, ...item }) => item)));
+    } catch (_) {
+      dom.ingestError.textContent = "Queue history could not be saved on this device.";
+      dom.ingestError.hidden = false;
+    }
   }
   function renderCleanBatch() {
     if (!dom.cleanBatchPanel) return;
+    dom.cleanBatchStart.disabled = state.busy || !cleanBatch.some((item) => item.file && item.state !== "Ready for review");
+    dom.cleanBatchFolderButton.disabled = state.busy;
     dom.cleanBatchPanel.hidden = cleanBatch.length === 0;
     dom.cleanBatchCount.textContent = cleanBatch.length ? `${cleanBatch.length} file${cleanBatch.length === 1 ? "" : "s"}` : "";
-    dom.cleanBatchList.innerHTML = cleanBatch.map((item, index) => `<div class="clean-batch-item" role="listitem"><strong>${esc(item.name)}</strong><span class="clean-batch-state">${esc(item.state)}</span>${item.jobId ? `<button type="button" class="ghost small" data-clean-batch-open="${index}">Review</button>` : ""}</div>`).join("");
+    dom.cleanBatchList.innerHTML = cleanBatch.map((item, index) => {
+      const ready = item.jobId && item.state === "Ready for review" && !state.busy;
+      const review = ready
+        ? `<button type="button" class="ghost small" data-clean-batch-open="${index}">Review</button>`
+        : "";
+      return `<div class="clean-batch-item" role="listitem">
+        <strong>${esc(item.name)}</strong>
+        <span class="clean-batch-state">${esc(item.state)}</span>${review}
+      </div>`;
+    }).join("");
   }
   async function scanCleanBatch() {
     if (state.busy) return;
     state.busy = true;
+    updateAnalyzeState();
+    let firstReady = null;
     for (const item of cleanBatch) {
       if (item.state === "Ready for review" || !item.file) continue;
       item.state = "Uploading"; renderCleanBatch();
@@ -1680,13 +1699,17 @@
           await new Promise((resolve) => setTimeout(resolve, 700));
           answer = await checkRequest(`/api/jobs/${result.id}/check`);
         }
-        if (answer.status !== 200) throw new Error(answer.data?.detail || "Text scan failed.");
+        const scan = textScanFromHttp(answer.status, answer.data);
+        if (scan.status !== "ready") {
+          throw new Error(answer.data?.error || answer.data?.message || `Text scan ${scan.status}.`);
+        }
         const report = answer.data?.report || answer.data;
         const rows = report?.clean_prefill || [];
         const layers = rows.map((row, index) => ({ id: `cl${String(index + 1).padStart(2, "0")}`, box: row.box, ranges: row.ranges || [], label: row.kind || row.text || "Detected text", kind: row.kind || "text", text_key: row.text_key || row.text || "", tracklet_id: row.tracklet_id || "", tracklet_kind: row.kind || "text", method: "fill", engine: "lama", source: "scan", hidden: false }));
         item.state = "Preparing AI Clean boxes"; renderCleanBatch();
         await api(`/api/classic/jobs/${result.id}/clean/source/review`, { method: "POST", body: JSON.stringify({ clean: layers }) });
         item.state = "Ready for review";
+        firstReady ??= item.jobId;
         item.rows = rows.length;
         saveCleanBatch(); renderCleanBatch();
       } catch (error) {
@@ -1694,8 +1717,9 @@
       }
     }
     state.busy = false;
-    const next = cleanBatch.find((item) => item.state === "Ready for review" && item.jobId);
-    if (next) openJob(next.jobId);
+    updateAnalyzeState();
+    renderCleanBatch();
+    if (firstReady) await openJob(firstReady);
   }
 
   // ---------------------------------------------------------------- health + recent
@@ -2028,8 +2052,9 @@
     });
     dom.fileInput.addEventListener("change", () => {
       const files = Array.from(dom.fileInput.files || []);
+      if (state.busy) return;
       if (files.length > 1) {
-        cleanBatch = files.map((file) => ({ file, name: file.name, state: "Queued" }));
+        cleanBatch.push(...files.map((file) => ({ file, name: file.name, state: "Queued" })));
         saveCleanBatch(); renderCleanBatch();
         return;
       }
@@ -2049,8 +2074,9 @@
       event.preventDefault();
       dom.dropzone.classList.remove("dragging");
       const files = Array.from(event.dataTransfer?.files || []);
+      if (state.busy) return;
       if (files.length > 1) {
-        cleanBatch = files.map((file) => ({ file, name: file.name, state: "Queued" }));
+        cleanBatch.push(...files.map((file) => ({ file, name: file.name, state: "Queued" })));
         saveCleanBatch(); renderCleanBatch();
       } else if (files[0]) handleFile(files[0]);
     });
@@ -8926,7 +8952,8 @@
         body: JSON.stringify({ clips }),
       });
       if (seq !== state.classicText.seq || rev !== state.classicText.rev) return;
-      applyClassicTextCut(result.cut, key);
+      const prepared = state.cleanScope === "source" ? state.job.classic_text?.source : null;
+      applyClassicTextCut(result.cut ?? prepared, key);
       if (state.cleanScope !== "source") {
         if (result.source_clean_note) {
           setCleanStatus(result.source_clean_note);

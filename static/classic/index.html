@@ -106,6 +106,9 @@
             <div class="drop-sub">or click to choose · files stay on this machine</div>
           </div>
 
+          <button id="clean-batch-folder-button" class="ghost small" type="button">Add folder</button>
+          <input id="clean-batch-folder" type="file" accept="video/*" webkitdirectory multiple hidden>
+
           <div id="file-card" class="file-card" hidden>
             <div class="file-glyph" aria-hidden="true">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m10 9 5 3-5 3V9Z"/></svg>
@@ -175,8 +178,6 @@
           <div class="section-head"><div><p class="eyebrow">review queue</p><h2>Clean review queue</h2></div><span id="clean-batch-count" class="muted"></span></div>
           <p class="hint">Drop multiple videos or choose a folder. Classic checks each file and prepares AI Clean boxes. Nothing renders until you review it.</p>
           <button id="clean-batch-start" class="primary small" type="button">Scan queue</button>
-          <button id="clean-batch-folder-button" class="ghost small" type="button">Add folder</button>
-          <input id="clean-batch-folder" type="file" accept="video/*" webkitdirectory multiple hidden>
           <div id="clean-batch-list" class="clean-batch-list" role="list"></div>
         </aside>
 

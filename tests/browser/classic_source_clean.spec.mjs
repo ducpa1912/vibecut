@@ -900,7 +900,122 @@ async function run(viewport) {
   console.log(`ok source-clean ${label}`);
 }
 
+async function runReviewQueue() {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const page = await context.newPage();
+  const failedJob = { ...JOB, id: "queuebad", source: { ...SOURCE, name: "failed.mp4" } };
+  const readyJob = { ...JOB, id: "queuegood", source: { ...SOURCE, name: "ready.mp4" } };
+  const jobs = [failedJob, readyJob];
+  const steps = [];
+  const reviewPosts = [];
+  const renders = [];
+  let savedLayers = [];
+
+  await page.route(/\/api\/(?:classic\/)?jobs\/[^/]+\/.*\brender(?:-all)?(?:\/|$)/,
+    (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      renders.push(route.request().url());
+      return route.fulfill(json({ detail: "Unexpected queue render" }, 500));
+    });
+  await page.route(/\/api\/jobs\/upload$/, async (route) => {
+    const request = route.request();
+    const form = await new Response(request.postDataBuffer(), {
+      headers: { "Content-Type": request.headers()["content-type"] },
+    }).formData();
+    const name = form.get("file")?.name;
+    const job = jobs.find((item) => item.source.name === name);
+    steps.push(`upload ${form.get("mode")} ${name}`);
+    if (!job) return route.fulfill(json({ detail: "Unknown queue file" }, 400));
+    return route.fulfill(json({ id: job.id, status: job.status }));
+  });
+  await page.route(/\/api\/jobs\/(queuebad|queuegood)\/check$/, (route) => {
+    const request = route.request();
+    const failed = request.url().includes(failedJob.id);
+    steps.push(`check ${request.method()} ${failed ? failedJob.id : readyJob.id}`);
+    if (request.method() === "POST") {
+      return route.fulfill(json({ status: "queued", complete: false }, 202));
+    }
+    if (failed) {
+      return route.fulfill(json({
+        status: "failed", complete: false, error: "Text scan could not read the frames.",
+        tracklets: [], clean_prefill: [],
+      }));
+    }
+    return route.fulfill(json(SCAN));
+  });
+  await page.route(/\/api\/classic\/jobs\/(queuebad|queuegood)\/clean\/source\/review$/,
+    (route) => {
+      const request = route.request();
+      const id = request.url().includes(failedJob.id) ? failedJob.id : readyJob.id;
+      const { clean } = request.postDataJSON();
+      steps.push(`review ${id}`);
+      reviewPosts.push(id);
+      if (id === readyJob.id) savedLayers = clean;
+      return route.fulfill(json({ id, status: "review_ready", clean, rendered: false }));
+    });
+  await page.route(/\/api\/jobs\/queuegood$/, (route) => route.fulfill(json({
+    ...readyJob, classic_text: { source: { clean: savedLayers, review_ready: true } },
+  })));
+  await page.route(/\/api\/classic\/fill$/, (route) => route.fulfill(json(FILL)));
+  await page.route(/\/api\/classic\/jobs\/queuegood\/text$/, (route) =>
+    route.fulfill(json({ cut: null })));
+  await page.route(/\/api\/classic\/jobs\/queuegood\/clean\/source$/, (route) =>
+    route.fulfill(json(JOB.source_clean)));
+  await page.route(/\/api\/classic\/jobs\/queuegood\/frame\/source$/, (route) =>
+    route.fulfill({ status: 200, contentType: "image/jpeg", body: JPEG_BYTES }));
+
+  await page.goto(base, { waitUntil: "domcontentloaded" });
+  assert(await page.getByRole("button", { name: "Add folder", exact: true }).isVisible(),
+    "review queue: Add folder is hidden on fresh ingest");
+  await page.locator("#file-input").setInputFiles(jobs.map(({ source }) => ({
+    name: source.name, mimeType: "video/mp4", buffer: Buffer.alloc(0),
+  })));
+  const queue = page.locator("#clean-batch-panel");
+  await queue.getByRole("button", { name: "Scan queue", exact: true }).click();
+  await page.waitForURL(`**/#job=${readyJob.id}`);
+  const expectedSteps = [
+    "upload clean failed.mp4", "check POST queuebad", "check GET queuebad",
+    "upload clean ready.mp4", "check POST queuegood", "check GET queuegood", "review queuegood",
+  ];
+  assert(expectedSteps.every((step, index) => steps[index] === step),
+    `review queue: unexpected processing order (${steps.join(" | ")})`);
+  assert(reviewPosts.length === 1 && reviewPosts[0] === readyJob.id,
+    `review queue: review saved for ${reviewPosts.join(", ")}`);
+  assert(savedLayers.length === SCAN.clean_prefill.length && savedLayers.every((layer, index) =>
+    layer.method === "fill" && layer.tracklet_id === SCAN.clean_prefill[index].tracklet_id),
+  "review queue: the ready job did not save its detected rows as AI fill layers");
+
+  await page.getByRole("button", { name: /Back to ingest/ }).click();
+  const failedRow = queue.getByRole("listitem").filter({ hasText: failedJob.source.name });
+  const readyRow = queue.getByRole("listitem").filter({ hasText: readyJob.source.name });
+  const reviewButton = readyRow.getByRole("button", { name: "Review", exact: true });
+  assert(await failedRow.getByText(/^Failed/).isVisible(),
+    "review queue: the HTTP 200 failed Check did not show a failure");
+  assert(await readyRow.getByText("Ready for review", { exact: true }).isVisible(),
+    "review queue: the next file did not become ready");
+  assert(await reviewButton.isVisible()
+    && await queue.getByRole("button", { name: "Review", exact: true }).count() === 1,
+  "review queue: only the ready file should offer Review");
+
+  await page.reload({ waitUntil: "domcontentloaded" });
+  assert(await reviewButton.isVisible()
+    && await queue.getByRole("button", { name: "Review", exact: true }).count() === 1,
+  "review queue: reload did not retain exactly one reviewable file");
+  await reviewButton.click();
+  await page.waitForURL(`**/#job=${readyJob.id}`);
+  assert(await page.locator("#source-clean-name").textContent() === readyJob.source.name,
+    "review queue: Review did not reopen the ready file");
+  assert(await page.locator("#clean-layers .clean-row").count() === savedLayers.length,
+    "review queue: Review did not restore the saved layers");
+  assert(steps.filter((step) => step.startsWith("upload ")).length === 2
+    && reviewPosts.length === 1, "review queue: reload repeated an upload or review save");
+  assert(renders.length === 0, `review queue: unexpected render requests (${renders.join(", ")})`);
+  await context.close();
+  console.log("ok source-clean review queue");
+}
+
 try {
+  await runReviewQueue();
   for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800 }]) {
     await run(viewport);
   }

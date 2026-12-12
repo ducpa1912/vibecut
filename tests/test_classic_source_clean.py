@@ -1274,3 +1274,16 @@ def test_source_playback_route_streams_the_original_in_place():
     assert name.endswith(".mov") and "/" not in name and "\\" not in name
     assert routes_classic._source_download_name(Path("source.mkv"), "clip") == "clip.mkv"
 
+
+
+def test_queue_review_survives_saving_cut_layers(classic, source_file):
+    client, _, _ = classic
+    job = _fake_job("review", *source_file)
+    root = "/api/classic/jobs/review"
+    review = client.post(f"{root}/clean/source/review", json={"clean": [_fill_box()]})
+    assert review.status_code == 200, review.text
+    assert review.json()["clean"][0]["id"] == "cl01"
+    saved = client.put(f"{root}/text", json={"clips": [_source_clip(job)], "clean": []})
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["cut"]["clean"] == []
+    assert client.get(f"{root}/clean/source/review").json() == review.json()
