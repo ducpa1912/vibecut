@@ -7,6 +7,7 @@ smart story candidate. Clean layers live on the edit.
 from __future__ import annotations
 
 import copy
+import math
 import json
 import secrets
 import time
@@ -47,6 +48,27 @@ def _clip(scene: dict | None, start: float, end: float, role: str = "body") -> d
     }
 
 
+SPEED_RANGE = (0.25, 4.0)
+
+
+def clip_speed(clip: dict) -> float:
+    """The clip's constant speed (``overrides.speed``), 1.0 when unset."""
+    overrides = clip.get("overrides") if isinstance(clip, dict) else None
+    value = overrides.get("speed") if isinstance(overrides, dict) else None
+    try:
+        speed = float(value) if value is not None else 1.0
+    except (TypeError, ValueError):
+        return 1.0
+    low, high = SPEED_RANGE
+    return min(high, max(low, speed)) if math.isfinite(speed) else 1.0
+
+
+def clip_length(clip: dict) -> float:
+    """Seconds the clip lasts on the output timeline: its source span over its speed."""
+    span = max(0.0, float(clip.get("end") or 0.0) - float(clip.get("start") or 0.0))
+    return span / clip_speed(clip)
+
+
 def _full_clips(check: dict) -> list[dict]:
     scenes = [item for item in check.get("scenes") or [] if isinstance(item, dict)]
     if scenes:
@@ -61,10 +83,7 @@ def _full_clips(check: dict) -> list[dict]:
 
 
 def _story_end(clips: list[dict]) -> float:
-    return round(sum(
-        max(0.0, float(clip.get("end") or 0.0) - float(clip.get("start") or 0.0))
-        for clip in clips
-    ), 3)
+    return round(sum(clip_length(clip) for clip in clips), 3)
 
 
 def _latest_full_edit(data_root: Path, project_id: str) -> dict | None:
@@ -409,17 +428,17 @@ def split_at(edit: dict, data_root: Path, output_time: float) -> dict:
     for index, clip in enumerate(clips):
         start = float(clip.get("start") or 0.0)
         end = float(clip.get("end") or 0.0)
-        duration = max(0.0, end - start)
-        if time_value < cursor + duration:
-            split = round(start + time_value - cursor, 3)
+        length = clip_length(clip)
+        if time_value < cursor + length:
+            split = round(start + (time_value - cursor) * clip_speed(clip), 3)
             if min(split - start, end - split) < 0.04 - 1e-8:
                 raise EditError("Move the playhead inside a clip to split it.")
             first = _slice_clip(clip, 0, split - start)
-            second = _slice_clip(clip, split - start, duration)
+            second = _slice_clip(clip, split - start, end - start)
             clips[index:index + 1] = [first, second]
             _refresh_story(edit, clips)
             return save_edit(edit, data_root, expected_updated=edit.get("updated"))
-        cursor += duration
+        cursor += length
     raise EditError("Move the playhead inside a clip to split it.")
 
 
@@ -470,17 +489,19 @@ def _apply_pieces(edit, root, pieces):
     cursor = 0
     for clip in clips:
         starts.append(cursor)
-        cursor += clip["end"] - clip["start"]
+        cursor += clip_length(clip)
     windows, new = [], []
     cursor = 0
     for index, lo, hi in pieces:
+        # Pieces are source offsets inside the clip; windows are output time.
+        speed = clip_speed(clips[index])
         new.append(_slice_clip(clips[index], lo, hi))
-        a, b = starts[index] + lo, starts[index] + hi
+        a, b = starts[index] + lo / speed, starts[index] + hi / speed
         if windows and abs(windows[-1][1] - a) < 1e-8:
             windows[-1][1] = b
         else:
             windows.append([a, b, cursor])
-        cursor += hi - lo
+        cursor += (hi - lo) / speed
     if not new:
         raise EditError("Keep at least one part of the video.")
     if edit.get("captions"):
@@ -510,16 +531,18 @@ def cut_spans(edit, root, spans):
     pieces = []
     cursor = 0
     for i, clip in enumerate(edit["clips"]):
-        end = cursor + clip["end"] - clip["start"]
+        # Spans are output time; pieces are source offsets inside the clip.
+        speed = clip_speed(clip)
+        end = cursor + clip_length(clip)
         keep = cursor
         for a, b in spans:
             if a >= end or b <= cursor:
                 continue
             if a > keep:
-                pieces.append((i, keep - cursor, min(a, end) - cursor))
+                pieces.append((i, (keep - cursor) * speed, (min(a, end) - cursor) * speed))
             keep = max(keep, b)
         if keep < end - 1e-8:
-            pieces.append((i, keep - cursor, end - cursor))
+            pieces.append((i, (keep - cursor) * speed, clip["end"] - clip["start"]))
         cursor = end
     return _apply_pieces(edit, root, pieces)
 
@@ -671,6 +694,90 @@ def set_clip_seam(edit: dict, clip_index: int, kind: str, seconds: float = 0.5) 
     if not low <= value <= high:
         raise EditError(f"Transition length must be {low} to {high} seconds.")
     clip["seam"] = {"kind": kind, "seconds": round(value, 2)}
+    return edit
+
+
+def _retime(old: list[tuple[float, float]], new: list[tuple[float, float]], when: float) -> float:
+    """Move an output time across a change of clip lengths, staying on the same frame."""
+    for (old_start, old_length), (new_start, new_length) in zip(old, new):
+        if when < old_start + old_length - 1e-9:
+            if when <= old_start:
+                return new_start + (when - old_start)
+            return new_start + (when - old_start) * (new_length / old_length if old_length else 1.0)
+    if not old:
+        return when
+    (old_start, old_length), (new_start, new_length) = old[-1], new[-1]
+    return when - (old_start + old_length) + (new_start + new_length)
+
+
+def _clip_windows(clips: list[dict]) -> list[tuple[float, float]]:
+    out, cursor = [], 0.0
+    for clip in clips:
+        length = clip_length(clip) if isinstance(clip, dict) else 0.0
+        out.append((cursor, length))
+        cursor += length
+    return out
+
+
+def set_clip_speed(edit: dict, clip_index: int, speed: float) -> dict:
+    """Set one clip's constant speed; everything on the timeline after it follows.
+
+    Captions and picture effects scale with the clip they sit on, so they stay
+    on their words and frames. Voice, music and sound effects keep their own
+    length and move to where their first moment now plays.
+    """
+    clips = edit.get("clips") or []
+    if clip_index < 0 or clip_index >= len(clips) or not isinstance(clips[clip_index], dict):
+        raise EditError("Clip not found.")
+    try:
+        value = float(speed)
+    except (TypeError, ValueError) as exc:
+        raise EditError("Speed must be a number.") from exc
+    low, high = SPEED_RANGE
+    if not math.isfinite(value) or not low <= value <= high:
+        raise EditError(f"Speed must be {low}× to {high:g}×.")
+    clip = clips[clip_index]
+    overrides = clip.get("overrides")
+    if overrides is not None and not isinstance(overrides, dict):
+        raise EditError("Clip overrides must be an object.")
+    old = _clip_windows(clips)
+    if abs(value - 1.0) < 1e-9:
+        if isinstance(overrides, dict):
+            overrides.pop("speed", None)
+            if not overrides:
+                clip.pop("overrides", None)
+    else:
+        clip.setdefault("overrides", {})["speed"] = round(value, 3)
+    new = _clip_windows(clips)
+    if old == new:
+        return edit
+
+    def move(when) -> float:
+        return round(_retime(old, new, float(when or 0.0)), 3)
+
+    track = edit.get("captions")
+    if isinstance(track, dict):
+        for cue in track.get("cues") or []:
+            if isinstance(cue, dict):
+                cue["start"], cue["end"] = move(cue.get("start")), move(cue.get("end"))
+    for item in edit.get("sfx") or []:
+        if not isinstance(item, dict):
+            continue
+        start = float(item.get("start") or 0.0)
+        end = float(item.get("end") or start)
+        item["start"] = move(start)
+        item["end"] = round(item["start"] + (end - start), 3) if item.get("kind") == "sound" else move(end)
+    if isinstance(edit.get("audio_tracks"), list):
+        for row in edit["audio_tracks"]:
+            if isinstance(row, dict):
+                row["start"] = move(row.get("start"))
+        for kind in ("voice", "dub", "music"):
+            if isinstance(edit.get(kind), dict):
+                first = next((row for row in edit["audio_tracks"] if row.get("kind") == kind), None)
+                if first:
+                    edit[kind] = {**edit[kind], **first}
+    edit["end"] = round(float(edit.get("start") or 0.0) + _story_end(
+        [item for item in clips if isinstance(item, dict)]), 3)
     return edit
 
 

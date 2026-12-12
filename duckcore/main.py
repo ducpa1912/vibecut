@@ -156,6 +156,10 @@ class ClipPatch(BaseModel):
     end: float | None = None
 
 
+class ClipSpeedPatch(BaseModel):
+    speed: float
+
+
 class ClipSeamPatch(BaseModel):
     kind: str
     seconds: float = 0.5
@@ -1337,6 +1341,25 @@ def create_app(token: str, data_root: Path) -> FastAPI:
         try:
             edit = edits.get_edit(data_root, project_id, edit_id)
             edit = edits.set_clip_grade(edit, clip_index, body.grade)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="Edit not found.") from exc
+        except edits.EditError as exc:
+            status = 404 if str(exc) == "Clip not found." else 400
+            raise HTTPException(status_code=status, detail=str(exc)) from exc
+        edits.save_edit(edit, data_root)
+        return {"edit": edit}
+
+    @app.patch("/api/projects/{project_id}/edits/{edit_id}/clips/{clip_index}/speed")
+    def patch_clip_speed(
+        project_id: str,
+        edit_id: str,
+        clip_index: int,
+        body: ClipSpeedPatch,
+        _: None = Depends(require_token),
+    ) -> dict:
+        try:
+            edit = edits.get_edit(data_root, project_id, edit_id)
+            edit = edits.set_clip_speed(edit, clip_index, body.speed)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="Edit not found.") from exc
         except edits.EditError as exc:

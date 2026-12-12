@@ -233,7 +233,7 @@ SEAM_FILTERS = {"dissolve": "fade", "dip": "fadeblack", "wipe": "wipeleft"}
 
 
 def clip_handles(clip: dict, source_length: float, media_length: float = 0.0) -> tuple[float, float]:
-    """Seconds of picture the clip has before its first and after its last frame."""
+    """Seconds of source picture the clip has before its first and after its last frame."""
     start = float(clip.get("start") or 0.0)
     end = float(clip.get("end") or 0.0)
     if str(clip.get("kind")) == "media":
@@ -264,10 +264,7 @@ def transition_plan(clips: list[dict], handles: list[tuple[float, float]], fps: 
             requested = max(0.0, float(seam.get("seconds") or 0.0))
         except (TypeError, ValueError):
             requested = 0.0
-        lengths = [
-            float(clip.get("end") or 0.0) - float(clip.get("start") or 0.0)
-            for clip in (clips[index], clips[index + 1])
-        ]
+        lengths = [edits.clip_length(clip) for clip in (clips[index], clips[index + 1])]
         limit = min(
             requested / 2,
             handles[index][1],
@@ -325,6 +322,32 @@ def _join_seam(ffmpeg: str, tail: Path, head: Path, seam: dict, segment: Path) -
     _run(command)
 
 
+def atempo_chain(speed: float) -> str:
+    """Chained ``atempo`` stages (each 0.5 to 2.0) for a pitch-kept speed change."""
+    stages: list[float] = []
+    left = float(speed)
+    while left > 2.0 + 1e-9:
+        stages.append(2.0)
+        left /= 2.0
+    while left < 0.5 - 1e-9:
+        stages.append(0.5)
+        left /= 0.5
+    stages.append(left)
+    return ",".join(f"atempo={stage:.6g}" for stage in stages)
+
+
+def _speed_video(video_filter: str, speed: float, target_fps) -> str:
+    """Retime the drawn picture by ``speed``; fps again so frames stay on the output grid."""
+    if speed == 1.0:
+        return video_filter
+    return f"{video_filter},setpts=(PTS-STARTPTS)/{speed:.6g},fps={target_fps}"
+
+
+def _speed_audio(speed: float) -> list[str]:
+    # atempo can end a few hundredths early; pad so -shortest keeps every frame.
+    return [] if speed == 1.0 else ["-af", atempo_chain(speed) + ",apad"]
+
+
 def _render_seams(clips: list[dict], meta: dict, job_dir: Path, fps: float) -> list[dict | None]:
     """The transition plan for the clips being rendered (no probing for an all-cut edit)."""
     if not any(
@@ -338,7 +361,10 @@ def _render_seams(clips: list[dict], meta: dict, job_dir: Path, fps: float) -> l
         length = 0.0
         if str(clip.get("kind")) == "media" and str(clip.get("media")) != "image":
             length = media.duration(job_dir / str(clip.get("file") or ""))
-        handles.append(clip_handles(clip, source_length, length))
+        before, after = clip_handles(clip, source_length, length)
+        # The plan works in output seconds: a 2× clip's handle lasts half as long.
+        speed = edits.clip_speed(clip)
+        handles.append((before / speed, after / speed))
     return transition_plan(clips, handles, fps)
 
 
@@ -511,7 +537,7 @@ def _check_output_per_clip(
     frames = 0
     prior_duration = 0.0
     for clip_index, clip in clip_rows:
-        duration = max(0.04, float(clip.get("end") or 0.0) - float(clip.get("start") or 0.0))
+        duration = max(0.04, float(clip.get("end") or 0.0) - float(clip.get("start") or 0.0)) / edits.clip_speed(clip)
         if str(clip.get("kind")) != "media":
             prefix = []
             if prior_duration > 0:
@@ -1328,9 +1354,16 @@ def render_edit(
     seams = _render_seams(clips, meta, job_dir, float(target_fps))
 
     def draw(index: int, clip_index: int, clip: dict, lead: float, length: float, segment: Path) -> None:
-        """Render ``length`` seconds of the clip from ``lead`` seconds after its start."""
+        """Render ``length`` output seconds of the clip, from ``lead`` output seconds in.
+
+        A sped clip reads ``speed`` times as much source and retimes it, so
+        fill, blur and grade all run in source time as at 1×.
+        """
         start = float(clip.get("start") or 0.0)
         cube = cubes[clip_index]
+        speed = edits.clip_speed(clip)
+        output_length = length
+        lead, length = lead * speed, length * speed
         if str(clip.get("kind")) == "media":
             media_path = job_dir / str(clip.get("file") or "")
             if not media_path.is_file():
@@ -1344,7 +1377,7 @@ def render_edit(
                     ffmpeg, "-y", "-v", "error",
                     "-loop", "1", "-framerate", str(target_fps), "-i", str(media_path),
                     "-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000",
-                    "-t", f"{length:.6f}",
+                    "-t", f"{output_length:.6f}",
                     "-map", "0:v:0", "-map", "1:a:0",
                     "-vf", scale,
                     *_video_codec(), "-c:a", "aac", "-b:a", "192k",
@@ -1364,7 +1397,8 @@ def render_edit(
                 command += ["-map", "0:v:0"]
                 command += ["-map", "0:a:0" if has_beat_audio else "1:a:0"]
                 command += [
-                    "-vf", scale,
+                    "-vf", _speed_video(scale, speed, target_fps),
+                    *(_speed_audio(speed) if has_beat_audio else []),
                     *_video_codec(), "-c:a", "aac", "-b:a", "192k",
                     "-shortest", str(segment),
                 ]
@@ -1404,17 +1438,17 @@ def render_edit(
                     fill_summary["gpu_areas"] += int(filled.get("gpu_areas") or 0)
                     fill_summary["fill_seconds"] = round(
                         fill_summary["fill_seconds"] + float(filled.get("fill_seconds") or 0.0), 1)
-        video_filter = _blur_filter(
+        video_filter = _speed_video(_blur_filter(
             edit, meta, clip_start=span_start, target_fps=target_fps, cube=cube,
             clip_index=clip_index,
-        )
+        ), speed, target_fps)
         if filled:
             command = [
                 ffmpeg, "-y", "-v", "error",
                 "-hwaccel", "none", "-i", str(filled["path"]),
                 "-ss", f"{span_start:.6f}", "-t", f"{length:.6f}", "-i", source,
                 "-map", "0:v:0", "-map", "1:a?",
-                "-vf", video_filter,
+                "-vf", video_filter, *_speed_audio(speed),
                 *_video_codec(),
                 "-c:a", "aac", "-b:a", "192k", "-shortest",
                 str(segment),
@@ -1424,7 +1458,7 @@ def render_edit(
                 ffmpeg, "-y", "-v", "error",
                 "-hwaccel", "none", "-ss", f"{span_start:.6f}", "-t", f"{length:.6f}", "-i", source,
                 "-map", "0:v:0", "-map", "0:a?",
-                "-vf", video_filter,
+                "-vf", video_filter, *_speed_audio(speed),
                 *_video_codec(),
                 "-c:a", "aac", "-b:a", "192k", "-shortest",
                 str(segment),
@@ -1438,8 +1472,7 @@ def render_edit(
     try:
         for index, (clip_index, clip) in enumerate(clip_rows):
             check_cancel()
-            start = float(clip.get("start") or 0.0)
-            duration = max(0.04, float(clip.get("end") or 0.0) - start)
+            duration = max(0.04, edits.clip_length(clip))
             pre = seams[index - 1]["half"] if index and seams[index - 1] else 0.0
             post = seams[index]["half"] if index < len(seams) and seams[index] else 0.0
             if progress:

@@ -1,5 +1,13 @@
+// A clip's constant speed (overrides.speed), 1 when unset; 0.25 to 4.
+export function clipSpeed(clip) {
+  const value = Number(clip?.overrides?.speed);
+  if (!Number.isFinite(value) || value <= 0) return 1;
+  return Math.min(4, Math.max(0.25, value));
+}
+
+// Seconds on the output timeline: the source span over the speed.
 export function clipDuration(clip) {
-  return Math.max(0, Number(clip?.end || 0) - Number(clip?.start || 0));
+  return Math.max(0, Number(clip?.end || 0) - Number(clip?.start || 0)) / clipSpeed(clip);
 }
 
 export function storyDuration(clips = []) {
@@ -24,7 +32,7 @@ export function timelineToSource(clips = [], time = 0) {
   for (const clip of clips) {
     const duration = clipDuration(clip);
     if (Number(time) < cursor + duration) {
-      return Number(clip.start || 0) + (Number(time) - cursor);
+      return Number(clip.start || 0) + (Number(time) - cursor) * clipSpeed(clip);
     }
     cursor += duration;
   }
@@ -38,9 +46,9 @@ export function sourceToTimeline(clips = [], time = 0) {
     const start = Number(clip.start || 0);
     const end = Number(clip.end || 0);
     if (Number(time) >= start && Number(time) < end) {
-      return cursor + (Number(time) - start);
+      return cursor + (Number(time) - start) / clipSpeed(clip);
     }
-    cursor += Math.max(0, end - start);
+    cursor += clipDuration(clip);
   }
   return cursor;
 }

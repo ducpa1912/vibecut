@@ -241,6 +241,23 @@ def _cues_for_clip(
     return _finish_cues(rows, out_start=out_start, out_end=out_end)
 
 
+def _sped_cues(segments: list[dict], *, clip: dict, out_start: float) -> list[tuple[float, float, str]]:
+    """The clip's cues at 1×, then squeezed or stretched by its speed from ``out_start``."""
+    speed = edits.clip_speed(clip)
+    rows = _cues_for_clip(
+        segments,
+        clip_start=float(clip.get("start") or 0.0),
+        clip_end=float(clip.get("end") or 0.0),
+        out_start=out_start,
+    )
+    if speed == 1.0:
+        return rows
+    return [
+        (out_start + (start - out_start) / speed, out_start + (end - out_start) / speed, text)
+        for start, end, text in rows
+    ]
+
+
 def generate(edit: dict, transcript: dict, data_root: Path) -> dict:
     segments = [item for item in transcript.get("segments") or [] if isinstance(item, dict)]
     if not segments:
@@ -250,15 +267,15 @@ def generate(edit: dict, transcript: dict, data_root: Path) -> dict:
     for clip in edit.get("clips") or []:
         start = float(clip.get("start") or 0.0)
         end = float(clip.get("end") or 0.0)
-        duration = max(0.0, end - start)
+        duration = edits.clip_length(clip)
         if str(clip.get("kind")) == "media":
             # Inserted images and videos have no source speech. Keep their
             # space on the story timeline, but do not pull source captions
             # into the beat.
             out_cursor += duration
             continue
-        for cue_start, cue_end, text in _cues_for_clip(
-            segments, clip_start=start, clip_end=end, out_start=out_cursor,
+        for cue_start, cue_end, text in _sped_cues(
+            segments, clip=clip, out_start=out_cursor,
         ):
             cues.append({
                 "id": f"cq_{hashlib.sha1(f'{cue_start}:{cue_end}:{text}'.encode()).hexdigest()[:10]}",
@@ -324,7 +341,7 @@ def append_appended(
         return None
     out_cursor = 0.0
     for clip in clips[:first]:
-        out_cursor += max(0.0, float(clip.get("end") or 0.0) - float(clip.get("start") or 0.0))
+        out_cursor += edits.clip_length(clip)
     existing = list(track.get("cues") or [])
     known = {
         (round(float(cue.get("start") or 0.0), 2), round(float(cue.get("end") or 0.0), 2),
@@ -333,11 +350,9 @@ def append_appended(
     }
     added: list[dict] = []
     for clip in clips[first:]:
-        start = float(clip.get("start") or 0.0)
-        end = float(clip.get("end") or 0.0)
-        duration = max(0.0, end - start)
-        for cue_start, cue_end, text in _cues_for_clip(
-            segments, clip_start=start, clip_end=end, out_start=out_cursor,
+        duration = edits.clip_length(clip)
+        for cue_start, cue_end, text in _sped_cues(
+            segments, clip=clip, out_start=out_cursor,
         ):
             key = (round(cue_start, 2), round(cue_end, 2), text)
             if key in known:

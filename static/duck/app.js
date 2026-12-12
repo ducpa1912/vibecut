@@ -8,6 +8,8 @@ import {
   timelineToSource as mapTimelineToSource,
   sourceToTimeline as mapSourceToTimeline,
   storyRanges,
+  clipSpeed,
+  clipDuration,
 } from './timeline-model.js';
 import { drawLevels, audibleRows, mixEntry } from './audio-tools.js';
 import { storyBannerMarkup, mediaInspectorMarkup, audioFocusMarkup } from './editor-markup.js';
@@ -1754,6 +1756,7 @@ function releaseGradePointer(event) {
 
 function syncGradeForm() {
   syncSeamCard();
+  syncSpeedCard();
   const clipIndex = gradeClipIndex();
   if (clipIndex === gradeFormClipIndex) return false;
   if (gradeFormIsEditing()) return false;
@@ -2104,6 +2107,70 @@ function gradeCardMarkup() {
     </div>`;
 }
 
+// Seconds a preview segment lasts on the output timeline.
+function segmentLength(segment) {
+  return Math.max(0, segment.end - segment.start) / (segment.speed || 1);
+}
+
+// The preview plays the source, so a sped clip plays at its speed (pitch kept).
+function syncClipRate(video) {
+  if (!video) return;
+  const active = storyClipAt(state.timelineTime);
+  const rate = active ? clipSpeed(active.clip) : 1;
+  if (video.playbackRate !== rate) video.playbackRate = rate;
+}
+
+function speedChoices() {
+  return [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
+}
+
+function speedLabel(speed) {
+  return `${Number(speed)}×`;
+}
+
+function speedBadge(clip) {
+  const speed = clipSpeed(clip);
+  return speed === 1 ? '' : `<span class="clip-speed-badge" title="Plays at ${speedLabel(speed)}">${speedLabel(speed)}</span>`;
+}
+
+function speedCardMarkup() {
+  const clipIndex = gradeClipIndex();
+  const clip = state.edit?.clips?.[clipIndex];
+  const speed = clip ? clipSpeed(clip) : 1;
+  const choices = speedChoices().includes(speed) ? speedChoices() : [...speedChoices(), speed].sort((a, b) => a - b);
+  return `<div class="focus-card" data-speed-card data-speed-clip-index="${clipIndex}">
+      <h3>Speed</h3>
+      ${clip ? `<p class="small muted">Clip ${clipIndex + 1} · ${esc(storyClipLabel(clip, clipIndex))}</p>
+      <label>Speed <select id="clip-speed">${choices.map((value) => `<option value="${value}"${value === speed ? ' selected' : ''}>${speedLabel(value)}${value === 1 ? ' · normal' : ''}</option>`).join('')}</select></label>
+      <p class="small muted">Voice keeps its pitch. Captions stay on their words; later clips move.</p>` : '<p class="small muted">No clip is selected.</p>'}
+    </div>`;
+}
+
+function syncSpeedCard() {
+  const card = document.querySelector('[data-speed-card]');
+  if (!card || card.contains(document.activeElement)) return;
+  if (Number(card.dataset.speedClipIndex) === gradeClipIndex()) return;
+  card.outerHTML = speedCardMarkup();
+}
+
+async function saveClipSpeed() {
+  const card = document.querySelector('[data-speed-card]');
+  if (!card || !state.edit) return;
+  const index = Number(card.dataset.speedClipIndex);
+  const speed = Number(card.querySelector('#clip-speed')?.value || 1);
+  try {
+    const data = await api(`${timelineApi()}/clips/${index}/speed`, {
+      method: 'PATCH', body: JSON.stringify({ speed }),
+    });
+    if (state.edit?.id !== data.edit.id) return;
+    state.edit = data.edit;
+    render();
+  } catch (error) {
+    toast(`Speed: ${error.message}`, 'bad');
+    render();
+  }
+}
+
 function seamKinds() {
   return [['cut', 'Cut'], ['dissolve', 'Dissolve'], ['dip', 'Dip to black'], ['wipe', 'Wipe']];
 }
@@ -2199,6 +2266,7 @@ function cutFocus() {
       <div class="box-actions"><button class="btn small" type="button" data-action="cut-crop">Apply crop</button><button class="btn small" type="button" data-action="cut-reset">Reset crop</button></div>
     </div>
     ${gradeCardMarkup()}
+    ${speedCardMarkup()}
     ${seamCardMarkup()}
     <div class="focus-card">
       <h3>Enhance</h3>
@@ -2890,7 +2958,7 @@ function timelineToSource(time) {
 function sourceToTimeline(time) {
   const active = storyClipAt(state.timelineTime);
   if (active && time >= active.clip.start && time < active.clip.end) {
-    return active.start + time - active.clip.start;
+    return active.start + (time - active.clip.start) / clipSpeed(active.clip);
   }
   return mapSourceToTimeline(state.edit?.clips || [], time);
 }
@@ -3128,7 +3196,7 @@ function timelinePanel() {
           const marker = clipHasGradeOverride(index)
             ? '<span class="clip-grade-marker" role="img" aria-label="This clip has its own grade" title="This clip has its own grade">●</span>'
             : '';
-          return `<span class="video-clip" data-clip-index="${index}" data-action="blade-clip" data-clip="${index}" style="width:${(end-start)/total*100}%">${filmstripMarkup(clip, index, start, end, total)}${clip.media === 'image' ? '' : waveCanvas(key, clip.kind === 'media' ? (clip.offset || 0) : clip.start, end-start, start, state.edit.audio_source_muted ? 0 : clip.volume ?? 1, clip.file)}${clipNameTag(clip, index)}${marker}${seamMarkers(index, end - start)}</span>`;
+          return `<span class="video-clip" data-clip-index="${index}" data-action="blade-clip" data-clip="${index}" style="width:${(end-start)/total*100}%">${filmstripMarkup(clip, index, start, end, total)}${clip.media === 'image' ? '' : waveCanvas(key, clip.kind === 'media' ? (clip.offset || 0) : clip.start, Number(clip.end || 0) - Number(clip.start || 0), start, state.edit.audio_source_muted ? 0 : clip.volume ?? 1, clip.file)}${clipNameTag(clip, index)}${marker}${speedBadge(clip)}${seamMarkers(index, end - start)}</span>`;
         }).join('')}</div>
         <div class="timeline-track scene">${timelineSceneRanges().map(({clip,index,start,end}) =>
           timelineBlock(start, end, total, storyClipLabel(clip,index), 'select-clip',
@@ -3968,7 +4036,7 @@ function sequenceSegments() {
       if (clip.kind === 'media') { skipped += 1; return; }
       const start = Number(clip.start || 0);
       const end = Number(clip.end || 0);
-      if (end > start + 0.02) out.push({ start, end, label: storyClipLabel(clip, out.length) });
+      if (end > start + 0.02) out.push({ start, end, speed: clipSpeed(clip), label: storyClipLabel(clip, out.length) });
     });
     return { segments: out, skipped };
   }
@@ -3989,9 +4057,9 @@ function sequenceBar() {
 }
 
 function sequenceElapsed(video) {
-  const before = state.sequenceSegments.slice(0, state.sequenceIndex).reduce((sum, item) => sum + Math.max(0, item.end - item.start), 0);
+  const before = state.sequenceSegments.slice(0, state.sequenceIndex).reduce((sum, item) => sum + segmentLength(item), 0);
   const seg = state.sequenceSegments[state.sequenceIndex] || { start: 0 };
-  return before + Math.max(0, Math.min(Number(video.currentTime || 0) - seg.start, (state.sequenceSegments[state.sequenceIndex]?.end || 0) - seg.start));
+  return before + Math.max(0, Math.min(Number(video.currentTime || 0) - seg.start, (seg.end || 0) - seg.start)) / (seg.speed || 1);
 }
 
 function paintSequence(video) {
@@ -4017,6 +4085,7 @@ function advanceSequence(video) {
     state.sequenceIndex += 1;
     const next = state.sequenceSegments[state.sequenceIndex];
     try { video.currentTime = next.start; } catch (_error) { /* metadata not ready */ }
+    video.playbackRate = next.speed || 1;
     video.play().catch(() => {});
   } else {
     video.pause();
@@ -4051,6 +4120,7 @@ function setupSequencePlayer() {
   ['play', 'pause', 'seeking', 'seeked', 'ratechange'].forEach((event) => video.addEventListener(event, armEnd));
   const start = () => {
     try { video.currentTime = first.start; } catch (_error) { /* metadata not ready */ }
+    video.playbackRate = first.speed || 1;
     video.play().then(() => { state.sequencePlaying = true; paintSequence(video); }).catch(() => {});
   };
   video.addEventListener('timeupdate', () => {
@@ -4076,7 +4146,7 @@ function startSequence() {
   state.sequenceSegments = segments;
   state.sequenceIndex = 0;
   state.sequenceSkipped = skipped;
-  state.sequenceTotal = segments.reduce((sum, item) => sum + Math.max(0, item.end - item.start), 0);
+  state.sequenceTotal = segments.reduce((sum, item) => sum + segmentLength(item), 0);
   state.sequencePlaying = false;
   state.inlinePlaying = false;
   render();
@@ -4090,7 +4160,7 @@ function sequenceSeek(fraction) {
   let before = 0;
   let index = 0;
   for (let i = 0; i < state.sequenceSegments.length; i += 1) {
-    const length = Math.max(0, state.sequenceSegments[i].end - state.sequenceSegments[i].start);
+    const length = segmentLength(state.sequenceSegments[i]);
     if (target <= before + length || i === state.sequenceSegments.length - 1) {
       index = i;
       break;
@@ -6129,6 +6199,7 @@ document.addEventListener('change', async (event) => {
     return;
   }
   if (target.id === 'seam-kind' || target.id === 'seam-seconds') { await saveSeam(); return; }
+  if (target.id === 'clip-speed') { await saveClipSpeed(); return; }
   if (target.id === 'render-loudness') { await saveCut({ loudness: { target_lufs: target.value === '' ? null : Number(target.value) } }); return; }
   if (target.id === 'grade-look') { await saveGradeSettings({...shownGradeOf(),look:target.value || null}, shownGradeClipIndex()); return; }
   if (target.id === 'grade-lut') {
@@ -6411,7 +6482,7 @@ function afterRender() {
       try { inline.currentTime = start; } catch (_) { /* metadata not ready */ }
     }
     inline.play().catch(() => {});
-    inline.addEventListener('timeupdate', () => { state.previewTime = inline.currentTime; state.timelineTime = sourceToTimeline(inline.currentTime); refreshGradePreview(); syncGradeForm(); updateTimelinePlayhead(state.timelineTime); syncSceneForTime(); syncGradeForm(); refreshTranscriptOverlay(); }, { passive: true });
+    inline.addEventListener('timeupdate', () => { state.previewTime = inline.currentTime; state.timelineTime = sourceToTimeline(inline.currentTime); syncClipRate(inline); refreshGradePreview(); syncGradeForm(); updateTimelinePlayhead(state.timelineTime); syncSceneForTime(); syncGradeForm(); refreshTranscriptOverlay(); }, { passive: true });
   }
   const video = document.querySelector('video[data-preview]');
   if (video) {
@@ -6423,7 +6494,7 @@ function afterRender() {
       const active = storyClipAt(state.timelineTime);
       if (!active || video.currentTime < active.clip.end) return false;
       const next = state.edit.clips[active.index + 1];
-      state.timelineTime = active.start + active.clip.end - active.clip.start;
+      state.timelineTime = active.start + clipDuration(active.clip);
       refreshGradePreview();
       syncGradeForm();
       if (next) {
@@ -6444,6 +6515,7 @@ function afterRender() {
       if (advance() || video.seeking) return;
       state.previewTime = video.currentTime;
       state.timelineTime = sourceToTimeline(video.currentTime);
+      syncClipRate(video);
       refreshGradePreview();
       syncGradeForm();
       updateTimelinePlayhead(state.timelineTime);

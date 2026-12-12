@@ -423,7 +423,7 @@ const required = ['resolve','gradeSettings','gradeOf','hasGrade','effectiveGrade
   'applyCutChange','saveCut','timelineApi','seekToTime','updateGhostActive'];
 const optional = ['gradeCardMarkup','shownGradeClipIndex','shownGradeOf','gradeFormIsEditing',
   'beginGradeEdit','endGradeEdit','releaseGradePointer','syncGradeForm','importGradeLut','saveGradeFromControl',
-  'seamKinds','clipSeam','seamCardMarkup','syncSeamCard'];
+  'seamKinds','clipSeam','seamCardMarkup','syncSeamCard','speedChoices','speedLabel','speedCardMarkup','syncSpeedCard','syncClipRate'];
 const listeners = {};
 const video = {
   currentTime: 0.5, paused: false, seeking: false, ended: false, readyState: 0,
@@ -458,7 +458,7 @@ const documentStub = {
 };
 const context = {
   state, console, document: documentStub, setTimeout,
-  findStoryClip: model.storyClipAt, mapTimelineToSource: model.timelineToSource,
+  findStoryClip: model.storyClipAt, mapTimelineToSource: model.timelineToSource, clipSpeed: model.clipSpeed, clipDuration: model.clipDuration,
   mapSourceToTimeline: model.sourceToTimeline,
   copiedGrade: undefined, gradePreviewClipIndex: null, gradeFormClipIndex: null, gradeFormEditing: false,
   disposeGrade() {},

@@ -33,6 +33,7 @@ import zipfile
 
 import numpy as np
 
+from duckcore import edits
 from duckcore import ink as inkmod
 
 # Seconds of output judged on each side of the line's real edges.
@@ -333,9 +334,12 @@ def timeline(edit: dict, fps: float) -> list[tuple[float, float, int]]:
         end = float(clip.get("end") or 0.0)
         if end <= start:
             continue
-        if str(clip.get("kind")) != "media":
+        speed = edits.clip_speed(clip)
+        # A sped clip's frames are not one source frame each: it is left out
+        # of the leftover check (its fill still runs in source time).
+        if str(clip.get("kind")) != "media" and speed == 1.0:
             out.append((start, end, int(round(at * fps))))
-        at += max(0.04, end - start)
+        at += max(0.04, end - start) / speed
     return out
 
 
