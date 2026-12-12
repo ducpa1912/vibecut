@@ -700,12 +700,20 @@ def clear_clip_grade(edit: dict, clip_index: int) -> dict:
     return edit
 
 
+# Export loudness targets in LUFS: YouTube and Spotify, podcasts, broadcast.
+LOUDNESS_TARGETS = (-14, -16, -23)
+
+
 def set_cut(
     edit: dict, *, aspect: str = "source", fit: str = "fit",
     crop: dict | None = None, grade: dict | None = None,
-    enhance: dict | None = None,
+    enhance: dict | None = None, loudness: dict | None = None,
 ) -> dict:
-    """Store the visual treatment. Crop is normalized to the source frame."""
+    """Store the visual treatment and the export loudness target.
+
+    Crop is normalized to the source frame. A call without ``loudness`` keeps
+    the stored target; old edits have none and render with the target Off.
+    """
     aspect = str(aspect or "source").strip()
     if aspect not in CUT_ASPECTS:
         raise EditError("Aspect must be source, 9:16, 1:1, 4:5 or 16:9.")
@@ -742,10 +750,22 @@ def set_cut(
         if sharpen != sharpen:
             raise EditError("Sharpen must be a number.")
         clean_enhance["sharpen"] = int(round(max(0.0, min(100.0, sharpen))))
+    # A caller that does not send loudness keeps the stored target.
+    clean_loudness = (edit.get("cut") or {}).get("loudness")
+    if loudness is not None:
+        target = loudness.get("target_lufs") if isinstance(loudness, dict) else None
+        if not isinstance(loudness, dict) or (target is not None and (
+            isinstance(target, bool) or not isinstance(target, int)
+            or target not in LOUDNESS_TARGETS
+        )):
+            raise EditError("Loudness must be Off, -14, -16 or -23 LUFS.")
+        clean_loudness = {"target_lufs": target}
     edit["cut"] = {
         "aspect": aspect, "fit": fit, "crop": clean_crop,
         "grade": clean_grade, "enhance": clean_enhance,
     }
+    if clean_loudness is not None:
+        edit["cut"]["loudness"] = clean_loudness
     return edit
 
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import math
 import os
 import sqlite3
 import subprocess
@@ -62,9 +63,15 @@ def _clean_message(value: Any) -> str:
 
 
 def _run(command: list[str], timeout: float = 3600) -> None:
+    _run_output(command, timeout)
+
+
+def _run_output(command: list[str], timeout: float = 3600) -> str:
+    """Run ffmpeg; return its stderr, where loudnorm prints its JSON."""
     result = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
     if result.returncode != 0:
         raise RenderError(_clean_message(result.stderr or result.stdout or "ffmpeg failed"))
+    return result.stderr or ""
 
 
 def _fill_layers(edit: dict) -> list[dict]:
@@ -651,12 +658,38 @@ def _fill_device(data_root: Path) -> str:
     )
 
 
+def _loudness_message(loudness: Any) -> str:
+    if not isinstance(loudness, dict):
+        return ""
+    skipped = loudness.get("skipped")
+    if skipped == "silent":
+        return " · Loudness: the mix is silent, left as is"
+    if skipped:
+        return " · Loudness: no audio to match"
+    try:
+        before = float(loudness["before_lufs"])
+        after = float(loudness["after_lufs"])
+        target = int(loudness["target_lufs"])
+    except (KeyError, TypeError, ValueError):
+        return ""
+
+    def lufs(value: float) -> str:
+        return f"{value:.1f}".replace("-", "\u2212")
+
+    tail = f" (peak limit kept it off {str(target).replace('-', chr(0x2212))})" if loudness.get("off_target") else ""
+    return f" · Loudness {lufs(before)} \u2192 {lufs(after)} LUFS{tail}"
+
+
 def _done_message(output: Path) -> str:
-    """"Render complete", plus which GPU engine filled the boxes (REQ-20261121-01)."""
+    """"Render complete", the fill engine (REQ-20261121-01) and the loudness match."""
     try:
         summary = json.loads(Path(output).with_suffix(".fill.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return "Render complete"
+    return _fill_message(summary) + _loudness_message(summary.get("loudness"))
+
+
+def _fill_message(summary: dict) -> str:
     reused = int(summary.get("reused_clips") or 0)
     filled = int(summary.get("filled_clips") or 0)
     seconds = float(summary.get("fill_seconds") or 0.0)
@@ -1367,6 +1400,11 @@ def render_edit(
             report["retried"] = not _retry
             report["refilled_clips"] = (len(clips) - len(_reuse)) if not _retry else 0
             sidecar.write_text(json.dumps(report, indent=1), encoding="utf-8")
+        # After the leftover check: a refill discards its first pass above, and
+        # pass 2 copies the picture, so the check still describes this file.
+        loudness = _apply_loudness(ffmpeg, output, edit, progress, cancel_event)
+        if loudness is not None:
+            fill_summary["loudness"] = loudness
         for segment in segments:
             segment.unlink(missing_ok=True)
         remember_render_time(Path(data_root), rendered, time.monotonic() - started)
@@ -1557,6 +1595,76 @@ def _audible_audio(edit: dict, job_dir: Path) -> tuple[list[dict], list[dict], b
     rows = [row for row in rows if (job_dir / str(row.get("audio") or "")).is_file()]
     items = [item for item in items if (job_dir / str(item.get("file") or "")).is_file()]
     return rows, items, solo
+
+
+def _loudnorm_json(text: str) -> dict:
+    try:
+        return json.loads(text[text.rindex("{"):text.rindex("}") + 1])
+    except ValueError as exc:
+        raise RenderError("Could not read the loudness measurement.") from exc
+
+
+def _apply_loudness(
+    ffmpeg: str, output: Path, edit: dict, progress=None,
+    cancel_event: threading.Event | None = None,
+) -> dict | None:
+    """Match the finished mix to ``cut.loudness.target_lufs`` in two passes.
+
+    Pass 1 measures; pass 2 applies the measured values and replaces ``output``
+    only on success. Off (or an old edit) returns None and leaves the file
+    alone. No audio or a silent mix is left alone and reported.
+    """
+    loudness = (edit.get("cut") or {}).get("loudness")
+    target = loudness.get("target_lufs") if isinstance(loudness, dict) else None
+    if isinstance(target, bool) or target not in edits.LOUDNESS_TARGETS:
+        return None
+
+    def check_cancel() -> None:
+        if cancel_event is not None and cancel_event.is_set():
+            raise RenderCancelled("Render cancelled.")
+
+    report: dict[str, Any] = {"target_lufs": target}
+    if not media.has_audio(output):
+        report["skipped"] = "no audio"
+        return report
+    spec = f"loudnorm=I={target}:TP=-1.0:LRA=11"
+    check_cancel()
+    if progress:
+        progress(0.99, "Measuring loudness")
+    measured = _loudnorm_json(_run_output([
+        ffmpeg, "-hide_banner", "-nostdin", "-i", str(output), "-map", "0:a:0",
+        "-af", f"{spec}:print_format=json", "-f", "null", "-",
+    ]))
+    values = [float(measured.get(key, "nan")) for key in
+              ("input_i", "input_tp", "input_lra", "input_thresh", "target_offset")]
+    if not all(math.isfinite(value) for value in values):
+        # A silent mix measures -inf, which pass 2 refuses.
+        report["skipped"] = "silent"
+        return report
+    before, peak, lra, thresh, offset = values
+    report["before_lufs"] = round(before, 1)
+    check_cancel()
+    if progress:
+        progress(0.99, "Matching loudness")
+    matched = output.with_name(f".{output.stem}.loudnorm.mp4")
+    try:
+        applied = _loudnorm_json(_run_output([
+            ffmpeg, "-y", "-hide_banner", "-nostdin", "-i", str(output),
+            "-map", "0:v?", "-map", "0:a:0",
+            "-af", (f"{spec}:measured_I={before}:measured_TP={peak}:measured_LRA={lra}"
+                    f":measured_thresh={thresh}:offset={offset}:linear=true:print_format=json"),
+            "-c:v", "copy", "-ar", "48000", "-c:a", "aac", "-b:a", "192k",
+            "-movflags", "+faststart", str(matched),
+        ]))
+        matched.replace(output)
+    finally:
+        matched.unlink(missing_ok=True)
+    after = float(applied.get("output_i", "nan"))
+    report["after_lufs"] = round(after, 1)
+    report["true_peak_dbtp"] = round(float(applied.get("output_tp", "nan")), 1)
+    # The -1 dBTP ceiling can hold a loud, peaky mix below the target.
+    report["off_target"] = not (math.isfinite(after) and abs(after - target) <= 0.5)
+    return report
 
 
 def _mix_audio(ffmpeg: str, output: Path, edit: dict, job_dir: Path, progress=None) -> None:
