@@ -118,6 +118,7 @@ class CutBody(BaseModel):
     crop: dict | None = None
     grade: dict | None = None
     enhance: dict | None = None
+    loudness: dict | None = None
 
 
 class LayerAction(BaseModel):
@@ -2305,7 +2306,7 @@ def create_app(token: str, data_root: Path) -> FastAPI:
             edit = edits.get_edit(data_root, project_id, edit_id)
             edit = edits.set_cut(
                 edit, aspect=body.aspect, fit=body.fit, crop=body.crop,
-                grade=body.grade, enhance=body.enhance,
+                grade=body.grade, enhance=body.enhance, loudness=body.loudness,
             )
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="Edit not found.") from exc

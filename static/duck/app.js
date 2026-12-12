@@ -4410,6 +4410,13 @@ function ensureRenderEstimate() {
     });
 }
 
+function loudnessControl() {
+  const target = state.edit?.cut?.loudness?.target_lufs ?? null;
+  const options = [[null, 'Off'], [-14, '−14 LUFS · YouTube, Spotify'], [-16, '−16 LUFS · podcasts'], [-23, '−23 LUFS · broadcast']];
+  return `<select id="render-loudness" aria-label="Loudness target">${options.map(([value, label]) =>
+    `<option value="${value ?? ''}" ${value === target ? 'selected' : ''}>${label}</option>`).join('')}</select>`;
+}
+
 function fillEngineControl() {
   const device = state.settings?.fill?.device === 'cpu' ? 'cpu' : 'gpu';
   const gpuReady = Boolean(state.engine?.fill?.gpu_ready);
@@ -4512,6 +4519,7 @@ function screenRender() {
             <div class="render-setting"><div class="setting-head">${icon('sparkle', 14)} AI fill engine</div>${fillEngineControl()}</div>
             <div class="render-setting"><div class="setting-head">${icon('film', 14)} Frame rate</div><div class="readonly" data-render-fps>${esc(renderFpsText())}</div></div>
             <div class="render-setting"><div class="setting-head">${icon('volume', 14)} Audio mix</div><div class="readonly">${dub ? `Dub${music ? ' + music' : ''}` : state.edit?.voice ? `Voice over + original${music ? ' + music' : ''}` : music ? 'Original + music' : 'Original audio'}</div></div>
+            <div class="render-setting"><div class="setting-head">${icon('volume', 14)} Loudness</div>${loudnessControl()}</div>
             <div class="render-setting"><div class="setting-head">${icon('captions', 14)} Captions</div>
                 <div class="toggle-row"><span>Burn into video</span><label class="switch"><input type="checkbox" data-action="caption-burn" ${state.edit?.captions?.burn ? 'checked' : ''}><i></i></label></div>
                 <div class="toggle-row"><span>Write .srt file</span><label class="switch"><input type="checkbox" data-action="caption-srt" ${state.edit?.captions?.srt ? 'checked' : ''}><i></i></label></div>
@@ -6051,6 +6059,7 @@ document.addEventListener('change', async (event) => {
     saveCut({ enhance: { enabled, sharpen } });
     return;
   }
+  if (target.id === 'render-loudness') { await saveCut({ loudness: { target_lufs: target.value === '' ? null : Number(target.value) } }); return; }
   if (target.id === 'grade-look') { await saveGradeSettings({...shownGradeOf(),look:target.value || null}, shownGradeClipIndex()); return; }
   if (target.id === 'grade-lut') {
     const file = target.files[0];
