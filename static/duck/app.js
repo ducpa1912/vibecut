@@ -1753,6 +1753,7 @@ function releaseGradePointer(event) {
 }
 
 function syncGradeForm() {
+  syncSeamCard();
   const clipIndex = gradeClipIndex();
   if (clipIndex === gradeFormClipIndex) return false;
   if (gradeFormIsEditing()) return false;
@@ -2103,6 +2104,73 @@ function gradeCardMarkup() {
     </div>`;
 }
 
+function seamKinds() {
+  return [['cut', 'Cut'], ['dissolve', 'Dissolve'], ['dip', 'Dip to black'], ['wipe', 'Wipe']];
+}
+
+// The transition out of a clip, stored on the clip itself (clips[i].seam).
+function clipSeam(index) {
+  const clips = state.edit?.clips || [];
+  if (index < 0 || index >= clips.length - 1) return null;
+  const seam = clips[index]?.seam;
+  return seam && seam.kind && seam.kind !== 'cut' ? seam : null;
+}
+
+function seamCardMarkup() {
+  const clipIndex = gradeClipIndex();
+  const clips = state.edit?.clips || [];
+  const hasNext = clipIndex >= 0 && clipIndex < clips.length - 1;
+  const seam = clipSeam(clipIndex);
+  const kind = seam?.kind || 'cut';
+  const seconds = Number(seam?.seconds || 0.5);
+  return `<div class="focus-card" data-seam-card data-seam-clip-index="${clipIndex}">
+      <h3>Transition</h3>
+      ${hasNext ? `<p class="small muted">From clip ${clipIndex + 1} into clip ${clipIndex + 2}</p>
+      <div class="box-grid">
+        <label>Kind <select id="seam-kind">${seamKinds().map(([value, label]) => `<option value="${value}"${value === kind ? ' selected' : ''}>${label}</option>`).join('')}</select></label>
+        <label>Seconds <input id="seam-seconds" type="number" min="0.1" max="2" step="0.1" value="${seconds}" ${kind === 'cut' ? 'disabled' : ''}></label>
+      </div>
+      <p class="small muted">The preview still cuts here; the render blends. It borrows picture past both clips' edges, so the cut keeps its length.</p>` : '<p class="small muted">Select a clip that has another clip after it.</p>'}
+    </div>`;
+}
+
+function syncSeamCard() {
+  const card = document.querySelector('[data-seam-card]');
+  if (!card || card.contains(document.activeElement)) return;
+  if (Number(card.dataset.seamClipIndex) === gradeClipIndex()) return;
+  card.outerHTML = seamCardMarkup();
+}
+
+async function saveSeam() {
+  const card = document.querySelector('[data-seam-card]');
+  if (!card || !state.edit) return;
+  const index = Number(card.dataset.seamClipIndex);
+  const kind = card.querySelector('#seam-kind')?.value || 'cut';
+  const seconds = Number(card.querySelector('#seam-seconds')?.value || 0.5);
+  try {
+    const data = await api(`${timelineApi()}/clips/${index}/seam`, {
+      method: 'PATCH', body: JSON.stringify({ kind, seconds }),
+    });
+    if (state.edit?.id !== data.edit.id) return;
+    state.edit = data.edit;
+    render();
+  } catch (error) {
+    toast(`Transition: ${error.message}`, 'bad');
+    render();
+  }
+}
+
+// The seam's width on the timeline: half on each side of the join.
+function seamMarkers(index, length) {
+  const parts = [];
+  const before = clipSeam(index - 1);
+  const after = clipSeam(index);
+  const width = (seam) => Math.min(50, (Number(seam.seconds) / 2) / Math.max(0.04, length) * 100).toFixed(2);
+  if (before) parts.push(`<span class="clip-seam-marker is-start" style="width:${width(before)}%" title="${esc(seamKinds().find(([v]) => v === before.kind)?.[1] || before.kind)} ${before.seconds} s"></span>`);
+  if (after) parts.push(`<span class="clip-seam-marker is-end" style="width:${width(after)}%" title="${esc(seamKinds().find(([v]) => v === after.kind)?.[1] || after.kind)} ${after.seconds} s"></span>`);
+  return parts.join('');
+}
+
 function cutFocus() {
   const cut = state.edit?.cut || {};
   const aspect = cut.aspect || 'source';
@@ -2131,6 +2199,7 @@ function cutFocus() {
       <div class="box-actions"><button class="btn small" type="button" data-action="cut-crop">Apply crop</button><button class="btn small" type="button" data-action="cut-reset">Reset crop</button></div>
     </div>
     ${gradeCardMarkup()}
+    ${seamCardMarkup()}
     <div class="focus-card">
       <h3>Enhance</h3>
       ${(() => {
@@ -3059,7 +3128,7 @@ function timelinePanel() {
           const marker = clipHasGradeOverride(index)
             ? '<span class="clip-grade-marker" role="img" aria-label="This clip has its own grade" title="This clip has its own grade">●</span>'
             : '';
-          return `<span class="video-clip" data-clip-index="${index}" data-action="blade-clip" data-clip="${index}" style="width:${(end-start)/total*100}%">${filmstripMarkup(clip, index, start, end, total)}${clip.media === 'image' ? '' : waveCanvas(key, clip.kind === 'media' ? (clip.offset || 0) : clip.start, end-start, start, state.edit.audio_source_muted ? 0 : clip.volume ?? 1, clip.file)}${clipNameTag(clip, index)}${marker}</span>`;
+          return `<span class="video-clip" data-clip-index="${index}" data-action="blade-clip" data-clip="${index}" style="width:${(end-start)/total*100}%">${filmstripMarkup(clip, index, start, end, total)}${clip.media === 'image' ? '' : waveCanvas(key, clip.kind === 'media' ? (clip.offset || 0) : clip.start, end-start, start, state.edit.audio_source_muted ? 0 : clip.volume ?? 1, clip.file)}${clipNameTag(clip, index)}${marker}${seamMarkers(index, end - start)}</span>`;
         }).join('')}</div>
         <div class="timeline-track scene">${timelineSceneRanges().map(({clip,index,start,end}) =>
           timelineBlock(start, end, total, storyClipLabel(clip,index), 'select-clip',
@@ -6059,6 +6128,7 @@ document.addEventListener('change', async (event) => {
     saveCut({ enhance: { enabled, sharpen } });
     return;
   }
+  if (target.id === 'seam-kind' || target.id === 'seam-seconds') { await saveSeam(); return; }
   if (target.id === 'render-loudness') { await saveCut({ loudness: { target_lufs: target.value === '' ? null : Number(target.value) } }); return; }
   if (target.id === 'grade-look') { await saveGradeSettings({...shownGradeOf(),look:target.value || null}, shownGradeClipIndex()); return; }
   if (target.id === 'grade-lut') {

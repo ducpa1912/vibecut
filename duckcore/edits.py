@@ -427,6 +427,9 @@ def _slice_clip(clip, lo, hi):
     part = copy.deepcopy(clip)
     part.update(start=round(clip["start"] + lo, 3), end=round(clip["start"] + hi, 3),
                 dur=round(hi - lo, 3))
+    # The transition out of a clip belongs to its last frame.
+    if hi < float(clip["end"]) - float(clip["start"]) - 1e-6:
+        part.pop("seam", None)
     if clip.get("kind") == "media":
         part["offset"] = round(clip.get("offset", 0) + lo, 3)
     return part
@@ -636,6 +639,39 @@ from duckcore import grade as grading
 
 GRADE_KEYS = grading.SLIDERS
 ENHANCE_KEYS = ("enabled", "sharpen")
+
+
+SEAM_KINDS = ("cut", "dissolve", "dip", "wipe")
+SEAM_SECONDS = (0.1, 2.0)
+
+
+def set_clip_seam(edit: dict, clip_index: int, kind: str, seconds: float = 0.5) -> dict:
+    """Set the transition from clip ``clip_index`` into the next clip.
+
+    It is stored on the clip (``clip["seam"]``), so it moves with the clip and
+    a split keeps it on the half that holds the clip's last frame. Cut removes it.
+    """
+    clips = edit.get("clips") or []
+    if clip_index < 0 or clip_index >= len(clips) or not isinstance(clips[clip_index], dict):
+        raise EditError("Clip not found.")
+    if clip_index == len(clips) - 1:
+        raise EditError("The last clip has no next clip to blend into.")
+    kind = str(kind or "").strip().lower()
+    if kind not in SEAM_KINDS:
+        raise EditError("Transition must be cut, dissolve, dip or wipe.")
+    clip = clips[clip_index]
+    if kind == "cut":
+        clip.pop("seam", None)
+        return edit
+    try:
+        value = float(seconds)
+    except (TypeError, ValueError) as exc:
+        raise EditError("Transition length must be a number of seconds.") from exc
+    low, high = SEAM_SECONDS
+    if not low <= value <= high:
+        raise EditError(f"Transition length must be {low} to {high} seconds.")
+    clip["seam"] = {"kind": kind, "seconds": round(value, 2)}
+    return edit
 
 
 def clip_index_at_source(edit: dict, when: float) -> int | None:

@@ -2292,6 +2292,16 @@ canvas.timeline-wave { display:block; width:100%; height:100%; pointer-events:no
   text-overflow: ellipsis;
   pointer-events: none;
 }
+.clip-seam-marker {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 2;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent, rgba(255,255,255,.45));
+}
+.clip-seam-marker.is-end { right: 0; }
+.clip-seam-marker.is-start { left: 0; background: linear-gradient(90deg, rgba(255,255,255,.45), transparent); }
 .clip-grade-marker {
   position: absolute;
   top: 2px;

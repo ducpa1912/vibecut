@@ -422,7 +422,8 @@ const required = ['resolve','gradeSettings','gradeOf','hasGrade','effectiveGrade
   'cutFocus','refreshGradePreview','afterRender','isStoryEdit','saveGradeSettings','clearClipGrade',
   'applyCutChange','saveCut','timelineApi','seekToTime','updateGhostActive'];
 const optional = ['gradeCardMarkup','shownGradeClipIndex','shownGradeOf','gradeFormIsEditing',
-  'beginGradeEdit','endGradeEdit','releaseGradePointer','syncGradeForm','importGradeLut','saveGradeFromControl'];
+  'beginGradeEdit','endGradeEdit','releaseGradePointer','syncGradeForm','importGradeLut','saveGradeFromControl',
+  'seamKinds','clipSeam','seamCardMarkup','syncSeamCard'];
 const listeners = {};
 const video = {
   currentTime: 0.5, paused: false, seeking: false, ended: false, readyState: 0,
