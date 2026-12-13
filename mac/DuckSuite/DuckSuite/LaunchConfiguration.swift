@@ -1,13 +1,13 @@
-import AppKit
+import CoreGraphics
 import Foundation
 
-public struct AppLaunchConfiguration: Sendable, Equatable {
-    public let usesNativeUI: Bool
-    public let isTestInstance: Bool
-    public let dataRootOverride: URL?
-    public let windowSize: CGSize?
+struct AppLaunchConfiguration: Sendable, Equatable {
+    let usesNativeUI: Bool
+    let isTestInstance: Bool
+    let dataRootOverride: URL?
+    let windowSize: CGSize?
 
-    public init(
+    init(
         arguments: [String] = ProcessInfo.processInfo.arguments,
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) {
@@ -16,23 +16,26 @@ public struct AppLaunchConfiguration: Sendable, Equatable {
         let testInstance = Self.isEnabled(environment["DUCK_N1_TEST_INSTANCE"])
         usesNativeUI = (hasNativeFlag || testInstance) && !hasLegacyFlag
         isTestInstance = testInstance
+        let envDataRoot = environment["DUCK_N1_TEST_DATA_ROOT"].flatMap { value -> URL? in
+            guard !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                return nil
+            }
+            return URL(fileURLWithPath: value).standardizedFileURL
+        }
         dataRootOverride = Self.value(
             after: ["--data-root", "--duck-data-root"],
             in: arguments
-        ).map { URL(fileURLWithPath: $0).standardizedFileURL }
-            ?? environment["DUCK_N1_TEST_DATA_ROOT"].map {
-                URL(fileURLWithPath: $0).standardizedFileURL
-            }
+        ).map { URL(fileURLWithPath: $0).standardizedFileURL } ?? envDataRoot
         let sizeValue = Self.value(after: ["--window-size", "--duck-window-size"], in: arguments)
             ?? environment["DUCK_N1_WINDOW_SIZE"]
         windowSize = Self.parseSize(sizeValue)
     }
 
-    public static var current: AppLaunchConfiguration {
+    static var current: AppLaunchConfiguration {
         AppLaunchConfiguration()
     }
 
-    public func dataRoot(default defaultRoot: URL) throws -> URL {
+    func dataRoot(default defaultRoot: URL) throws -> URL {
         if isTestInstance && dataRootOverride == nil {
             throw LaunchConfigurationError.missingTestDataRoot
         }
@@ -72,10 +75,10 @@ public struct AppLaunchConfiguration: Sendable, Equatable {
     }
 }
 
-public enum LaunchConfigurationError: LocalizedError, Equatable {
+enum LaunchConfigurationError: LocalizedError, Equatable {
     case missingTestDataRoot
 
-    public var errorDescription: String? {
+    var errorDescription: String? {
         "DUCK_N1_TEST_INSTANCE requires DUCK_N1_TEST_DATA_ROOT or --data-root."
     }
 }

@@ -63,11 +63,12 @@ final class NativeAPIClientTests: XCTestCase {
     }
 
     func testClientRejectsExternalResponseURL() async throws {
+        let externalURL = URL(string: "http://example.com/")!
         let transport = StubTransport { _ in
             self.response(
                 status: 200,
                 json: "{\"projects\":[]}",
-                url: URL(string: "http://example.com/")!
+                url: externalURL
             )
         }
         let client = try NativeAPIClient(
@@ -80,7 +81,7 @@ final class NativeAPIClientTests: XCTestCase {
             _ = try await client.listProjects()
             XCTFail("An external response URL must be rejected")
         } catch let error as NativeAPIError {
-            XCTAssertEqual(error, .invalidResponse)
+            XCTAssertEqual(error, .externalResponse(externalURL))
         }
     }
 
@@ -116,6 +117,7 @@ final class NativeAPIClientTests: XCTestCase {
 
     func testBearerRequestsRejectExternalAndDifferentPortResponses() async throws {
         for url in ["http://example.com/api/projects", "http://127.0.0.1:8833/api/projects"] {
+            let untrustedURL = URL(string: url)!
             for (path, method) in [
                 ("api/projects", "POST"),
                 ("api/projects/prj_test/append/job", "POST"),
@@ -126,7 +128,7 @@ final class NativeAPIClientTests: XCTestCase {
                     baseURL: URL(string: "http://127.0.0.1:8832/")!,
                     token: "test-token",
                     session: StubTransport { _ in
-                        self.response(status: 200, json: "{}", url: URL(string: url)!)
+                        self.response(status: 200, json: "{}", url: untrustedURL)
                     }
                 )
 
@@ -134,7 +136,7 @@ final class NativeAPIClientTests: XCTestCase {
                     _ = try await client.data(path: path, method: method)
                     XCTFail("An untrusted response origin must be rejected")
                 } catch let error as NativeAPIError {
-                    XCTAssertEqual(error, .invalidResponse)
+                    XCTAssertEqual(error, .externalResponse(untrustedURL))
                 }
             }
         }
@@ -177,6 +179,152 @@ final class NativeAPIClientTests: XCTestCase {
         }
     }
 
+    func testDataRejectsPathTraversalAndMalformedPathsWithoutTransport() async throws {
+        let transport = StubTransport { request in
+            XCTFail("Malformed path \(request.url?.absoluteString ?? "") must not reach transport")
+            return self.response(status: 500, json: "{}")
+        }
+        let client = try NativeAPIClient(
+            baseURL: URL(string: "http://127.0.0.1:8832/")!,
+            token: "test-token",
+            session: transport
+        )
+
+        let badPaths = [
+            "",
+            "/api/projects",
+            "api/projects/",
+            "api//projects",
+            ".",
+            "..",
+            "../secret",
+            "api/../secret",
+            "api/./projects",
+            "api/%2e%2e/secret",
+            "api/projects?q=1",
+            "api/projects#frag",
+            "api\\projects",
+            "api/projects\n",
+            "api/proj ects",
+        ]
+
+        for badPath in badPaths {
+            do {
+                _ = try await client.data(path: badPath)
+                XCTFail("Malformed path '\(badPath)' must be rejected")
+            } catch let error as NativeAPIError {
+                XCTAssertEqual(error, .invalidPath, "Expected invalidPath for '\(badPath)'")
+            }
+        }
+    }
+
+    func testAppModelDeleteProjectRejectsInvalidProjectIDBeforeTransport() async throws {
+        let transport = StubTransport { _ in
+            XCTFail("Invalid project id must not reach transport")
+            return self.response(status: 500, json: "{}")
+        }
+        let client = try NativeAPIClient(
+            baseURL: URL(string: "http://127.0.0.1:8832/")!,
+            token: "test-token",
+            session: transport
+        )
+        let model = AppModel(
+            configuration: AppLaunchConfiguration(arguments: ["DuckSuite"], environment: [:]),
+            apiClient: client
+        )
+        let badProject = Project(
+            id: "../escape",
+            name: "Bad",
+            sourcePath: "/scratch/bad.mp4",
+            sourceBytes: 0,
+            created: 1,
+            updated: 1
+        )
+
+        await model.deleteProject(badProject)
+
+        XCTAssertEqual(model.notice, "Delete failed: \(NativeAPIError.invalidProjectID.localizedDescription)")
+    }
+
+    func testAppModelImportVideoAppendRejectsInvalidProjectIDBeforeCopyOrTransport() async throws {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ducksuite-unit-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let sourceFile = tempRoot.appendingPathComponent("clip.mp4")
+        try Data("stub".utf8).write(to: sourceFile)
+        let dataRoot = tempRoot.appendingPathComponent("data", isDirectory: true)
+        try FileManager.default.createDirectory(at: dataRoot, withIntermediateDirectories: true)
+
+        let transport = StubTransport { _ in
+            XCTFail("Invalid append project id must not reach transport")
+            return self.response(status: 500, json: "{}")
+        }
+        let client = try NativeAPIClient(
+            baseURL: URL(string: "http://127.0.0.1:8832/")!,
+            token: "test-token",
+            session: transport
+        )
+        let model = AppModel(
+            configuration: AppLaunchConfiguration(arguments: ["DuckSuite"], environment: [:]),
+            apiClient: client,
+            dataRoot: dataRoot
+        )
+
+        let imported = await model.importVideo(at: sourceFile, mode: "scenes", projectID: "../escape")
+
+        XCTAssertFalse(imported)
+        XCTAssertFalse(
+            FileManager.default.fileExists(atPath: dataRoot.appendingPathComponent("imports").path),
+            "Import must reject invalid projectID before copying media into dataRoot"
+        )
+        XCTAssertEqual(model.notice, "Import failed: \(NativeAPIError.invalidProjectID.localizedDescription)")
+    }
+
+    func testAppModelImportVideoRejectsInvalidJobIDFromAppendResponse() async throws {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ducksuite-unit-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let sourceFile = tempRoot.appendingPathComponent("clip.mp4")
+        try Data("stub".utf8).write(to: sourceFile)
+        let dataRoot = tempRoot.appendingPathComponent("data", isDirectory: true)
+        try FileManager.default.createDirectory(at: dataRoot, withIntermediateDirectories: true)
+
+        var requests = 0
+        let transport = StubTransport { request in
+            requests += 1
+            XCTAssertEqual(request.url?.path, "/api/projects/prj_valid/append/job")
+            return self.response(
+                status: 202,
+                json: "{\"job\":{\"id\":\"../bad-job\"}}",
+                url: request.url!
+            )
+        }
+        let client = try NativeAPIClient(
+            baseURL: URL(string: "http://127.0.0.1:8832/")!,
+            token: "test-token",
+            session: transport
+        )
+        let model = AppModel(
+            configuration: AppLaunchConfiguration(arguments: ["DuckSuite"], environment: [:]),
+            apiClient: client,
+            dataRoot: dataRoot
+        )
+
+        let imported = await model.importVideo(at: sourceFile, mode: "scenes", projectID: "prj_valid")
+
+        XCTAssertFalse(imported)
+        XCTAssertEqual(requests, 1, "Invalid jobID must fail before polling the append job endpoint")
+        let importEntries = (try? FileManager.default.contentsOfDirectory(
+            atPath: dataRoot.appendingPathComponent("imports").path
+        )) ?? []
+        XCTAssertTrue(importEntries.isEmpty, "Failed append must clean up the copied import directory")
+        XCTAssertEqual(model.notice, "Import failed: The local core returned an invalid response.")
+    }
+
     func testTestInstanceRequiresAnExplicitDataRoot() throws {
         let configuration = AppLaunchConfiguration(
             arguments: ["DuckSuite", "--native-ui"],
@@ -190,6 +338,25 @@ final class NativeAPIClientTests: XCTestCase {
         }
     }
 
+    func testEmptyTestDataRootEnvironmentThrowsMissingTestDataRoot() {
+        for emptyValue in ["", "   "] {
+            let configuration = AppLaunchConfiguration(
+                arguments: ["DuckSuite", "--native-ui"],
+                environment: [
+                    "DUCK_N1_TEST_INSTANCE": "1",
+                    "DUCK_N1_TEST_DATA_ROOT": emptyValue,
+                ]
+            )
+
+            XCTAssertNil(configuration.dataRootOverride)
+            XCTAssertThrowsError(
+                try configuration.dataRoot(default: URL(fileURLWithPath: "/tmp/ducksuite-default"))
+            ) { error in
+                XCTAssertEqual(error as? LaunchConfigurationError, .missingTestDataRoot)
+            }
+        }
+    }
+
     func testLegacyFlagWinsOverNativeFlag() {
         let configuration = AppLaunchConfiguration(
             arguments: ["DuckSuite", "--native-ui", "--legacy-ui"],
@@ -200,7 +367,18 @@ final class NativeAPIClientTests: XCTestCase {
     }
 
     func testNativeLaunchReadsIsolatedRootAndWindowSize() throws {
-        let configuration = AppLaunchConfiguration(
+        let nativeLast = AppLaunchConfiguration(
+            arguments: [
+                "DuckSuite",
+                "--data-root",
+                "/scratch/n1",
+                "--window-size",
+                "1024x700",
+                "--native-ui",
+            ],
+            environment: ["DUCK_N1_TEST_INSTANCE": "1"]
+        )
+        let nativeFirst = AppLaunchConfiguration(
             arguments: [
                 "DuckSuite",
                 "--native-ui",
@@ -212,9 +390,11 @@ final class NativeAPIClientTests: XCTestCase {
             environment: ["DUCK_N1_TEST_INSTANCE": "1"]
         )
 
-        XCTAssertTrue(configuration.usesNativeUI)
-        XCTAssertEqual(configuration.dataRootOverride?.path, "/scratch/n1")
-        XCTAssertEqual(configuration.windowSize, CGSize(width: 1024, height: 700))
+        for configuration in [nativeLast, nativeFirst] {
+            XCTAssertTrue(configuration.usesNativeUI)
+            XCTAssertEqual(configuration.dataRootOverride?.path, "/scratch/n1")
+            XCTAssertEqual(configuration.windowSize, CGSize(width: 1024, height: 700))
+        }
     }
 
     private func response(

@@ -4,7 +4,6 @@ import WebKit
 
 struct ContentView: View {
     @EnvironmentObject private var model: AppModel
-    @State private var showingLegacyUI = false
 
     private var usesNativeUI: Bool { model.launchConfiguration.usesNativeUI }
 
@@ -13,39 +12,57 @@ struct ContentView: View {
             Color(nsColor: .windowBackgroundColor)
                 .ignoresSafeArea()
 
-            // Legacy mode keeps the base branch order and gets no native
-            // accessibility identifiers. Native mode checks the startup
-            // error first so a failed launch never shows the shell.
-            // Switching native -> legacy in one session only swaps this
-            // content; the window keeps its launch-mode chrome (see
-            // DuckSuiteApp) until relaunch.
-            if !usesNativeUI, let url = model.url {
-                legacyWebView(url)
-            } else if usesNativeUI, let error = model.error {
-                startupErrorView(error, nativeIdentifiers: true)
-            } else if usesNativeUI, model.url != nil, !showingLegacyUI {
-                NativeShellView {
-                    showingLegacyUI = true
+            if usesNativeUI {
+                if let error = model.error {
+                    startupErrorView(error, nativeIdentifiers: true)
+                } else if let url = model.url {
+                    if model.showingLegacyUI {
+                        legacyWebView(url)
+                            .navigationTitle("Legacy Interface")
+                            .toolbar {
+                                ToolbarItem(placement: .primaryAction) {
+                                    Button {
+                                        model.returnToNativeUI()
+                                    } label: {
+                                        // HStack prevents NSToolbarItem from collapsing a top-level Label to icon-only.
+                                        HStack(spacing: 0) {
+                                            Label("Return to Native", systemImage: "macwindow")
+                                                .labelStyle(.titleAndIcon)
+                                                .lineLimit(1)
+                                        }
+                                    }
+                                    .accessibilityIdentifier("native.return-native")
+                                    .help("Return to the native DuckSuite shell")
+                                }
+                            }
+                    } else {
+                        NativeShellView()
+                    }
+                } else {
+                    startingView
                 }
-            } else if let url = model.url {
-                legacyWebView(url)
-            } else if let error = model.error {
-                startupErrorView(error, nativeIdentifiers: false)
             } else {
-                VStack(spacing: 12) {
-                    ProgressView()
-                    Text("Starting DuckSuite…")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
+                if let url = model.url {
+                    legacyWebView(url)
+                } else if let error = model.error {
+                    startupErrorView(error, nativeIdentifiers: false)
+                } else {
+                    startingView
                 }
             }
         }
         .ignoresSafeArea(.container, edges: usesNativeUI ? [] : [.top])
         .task { await model.start() }
-        .onAppear {
-            if !usesNativeUI { Task { await model.start() } }
-        }
         .onDisappear { model.stop() }
+    }
+
+    private var startingView: some View {
+        VStack(spacing: 12) {
+            ProgressView()
+            Text("Starting DuckSuite…")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+        }
     }
 
     private func legacyWebView(_ url: URL) -> some View {
@@ -67,7 +84,7 @@ struct ContentView: View {
             onChooseModelFolder: { task in await model.chooseModelFolder(task) },
             onChooseFillModelFolder: { await model.chooseFillModelFolder() }
         )
-        .conditionalAccessibilityIdentifier(usesNativeUI ? "native.legacy" : nil)
+        .optionalAccessibilityIdentifier(usesNativeUI ? "native.legacy" : nil)
     }
 
     private func startupErrorView(_ error: String, nativeIdentifiers: Bool) -> some View {
@@ -82,33 +99,26 @@ struct ContentView: View {
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 420)
-                .conditionalAccessibilityIdentifier(nativeIdentifiers ? "native.startup-error" : nil)
+                .optionalAccessibilityIdentifier(nativeIdentifiers ? "native.startup-error" : nil)
             Button("Try again") {
                 model.error = nil
                 Task { await model.start() }
             }
             .buttonStyle(.borderedProminent)
-            .conditionalAccessibilityIdentifier(nativeIdentifiers ? "native.startup-retry" : nil)
+            .optionalAccessibilityIdentifier(nativeIdentifiers ? "native.startup-retry" : nil)
         }
         .padding(32)
     }
 }
 
-private struct ConditionalAccessibilityIdentifier: ViewModifier {
-    let identifier: String?
-
-    func body(content: Content) -> some View {
-        if let identifier {
-            content.accessibilityIdentifier(identifier)
-        } else {
-            content
-        }
-    }
-}
-
 private extension View {
-    func conditionalAccessibilityIdentifier(_ identifier: String?) -> some View {
-        modifier(ConditionalAccessibilityIdentifier(identifier: identifier))
+    @ViewBuilder
+    func optionalAccessibilityIdentifier(_ identifier: String?) -> some View {
+        if let identifier {
+            accessibilityIdentifier(identifier)
+        } else {
+            self
+        }
     }
 }
 

@@ -18,6 +18,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var isLoadingProjects = false
     @Published private(set) var isOpeningProject = false
     @Published private(set) var dataRootPath: String?
+    @Published private(set) var showingLegacyUI = false
 
     var endpointDescription: String {
         baseURL?.absoluteString ?? "Not connected"
@@ -26,7 +27,6 @@ final class AppModel: ObservableObject {
     private var sidecar: Sidecar?
     private var baseURL: URL?
     private var dataRoot: URL?
-    private let injectedTransport: (any NativeAPITransport)?
     private var apiClient: NativeAPIClient?
     private var isStarting = false
     private var recorder: AVAudioRecorder?
@@ -36,12 +36,13 @@ final class AppModel: ObservableObject {
 
     init(
         configuration: AppLaunchConfiguration = .current,
-        transport: (any NativeAPITransport)? = nil
+        apiClient: NativeAPIClient? = nil,
+        dataRoot: URL? = nil
     ) {
         launchConfiguration = configuration
-        injectedTransport = transport
-        // Synchronous delivery (queue: nil in WillTerminateObserver): stop()
-        // finishes before NSApplication exits. A Task could run too late.
+        self.apiClient = apiClient
+        self.dataRoot = dataRoot
+        self.dataRootPath = dataRoot?.path
         terminationObserver = WillTerminateObserver { [weak self] in
             MainActor.assumeIsolated { self?.stop() }
         }
@@ -58,8 +59,7 @@ final class AppModel: ObservableObject {
             let session = try sidecar.start()
             let client = try NativeAPIClient(
                 baseURL: session.baseURL,
-                token: session.token,
-                session: injectedTransport ?? URLSessionNativeAPITransport()
+                token: session.token
             )
             try Task.checkCancellation()
             self.sidecar = sidecar
@@ -117,13 +117,19 @@ final class AppModel: ObservableObject {
         recorder = nil
         sidecar?.stop()
         sidecar = nil
+        apiClient?.invalidate()
         apiClient = nil
         baseURL = nil
         dataRoot = nil
         dataRootPath = nil
         url = nil
+        projects = []
         selectedProject = nil
         settings = nil
+        notice = nil
+        isLoadingProjects = false
+        isOpeningProject = false
+        showingLegacyUI = false
         error = nil
     }
 
@@ -176,7 +182,16 @@ final class AppModel: ObservableObject {
         }
     }
 
+    func showLegacyUI() {
+        showingLegacyUI = true
+    }
+
+    func returnToNativeUI() {
+        showingLegacyUI = false
+    }
+
     func showWelcome() {
+        showingLegacyUI = false
         selectedProject = nil
     }
 
@@ -319,6 +334,9 @@ final class AppModel: ObservableObject {
         defer { if scoped { source.stopAccessingSecurityScopedResource() } }
 
         do {
+            if let projectID, !projectID.isEmpty, !NativeAPIClient.isValidResourceID(projectID) {
+                throw NativeAPIError.invalidProjectID
+            }
             guard let dataRoot else { throw ImportError.noDataRoot }
             let folder = dataRoot
                 .appendingPathComponent("imports", isDirectory: true)
@@ -348,7 +366,8 @@ final class AppModel: ObservableObject {
                 guard
                     let object = try JSONSerialization.jsonObject(with: started) as? [String: Any],
                     let job = object["job"] as? [String: Any],
-                    let jobID = job["id"] as? String
+                    let jobID = job["id"] as? String,
+                    NativeAPIClient.isValidResourceID(jobID)
                 else {
                     throw ImportError.badResponse
                 }
@@ -421,6 +440,9 @@ final class AppModel: ObservableObject {
 
     func deleteProject(_ project: Project) async {
         do {
+            guard NativeAPIClient.isValidResourceID(project.id) else {
+                throw NativeAPIError.invalidProjectID
+            }
             _ = try await request(
                 path: "api/projects/\(project.id)",
                 method: "DELETE"
@@ -471,11 +493,8 @@ final class AppModel: ObservableObject {
     }
 }
 
-/// Owns the willTerminate observer token. Nonisolated on purpose: its deinit
-/// removes the observer, and a @MainActor deinit cannot read a non-Sendable
-/// NSObjectProtocol token. queue: nil delivers synchronously on the posting
-/// thread; NSApplication posts willTerminate on the main thread, so the
-/// handler may assume MainActor isolation. No force-unwrap, no unsafe tricks.
+/// Nonisolated owner for the NSApplication.willTerminate observer token so deinit can remove it.
+/// Uses queue: nil for synchronous main-thread delivery so stop() finishes before process exit.
 final class WillTerminateObserver {
     private let observer: NSObjectProtocol
 

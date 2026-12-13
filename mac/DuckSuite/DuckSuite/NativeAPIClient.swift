@@ -1,21 +1,29 @@
 import Foundation
 
-public protocol NativeAPITransport: Sendable {
+protocol NativeAPITransport: Sendable {
     func data(for request: URLRequest) async throws -> (Data, URLResponse)
+    func invalidate()
 }
 
-public enum NativeAPIError: LocalizedError, Equatable {
+extension NativeAPITransport {
+    func invalidate() {}
+}
+
+enum NativeAPIError: LocalizedError, Equatable {
     case invalidBaseURL
+    case invalidPath
     case invalidProjectID
     case invalidResponse
     case unauthorized
     case externalResponse(URL)
     case server(status: Int, detail: String)
 
-    public var errorDescription: String? {
+    var errorDescription: String? {
         switch self {
         case .invalidBaseURL:
             return "The local core endpoint must use HTTP on 127.0.0.1."
+        case .invalidPath:
+            return "The local core request path is invalid."
         case .invalidProjectID:
             return "The project id is invalid."
         case .invalidResponse:
@@ -30,14 +38,10 @@ public enum NativeAPIError: LocalizedError, Equatable {
     }
 }
 
-public final class URLSessionNativeAPITransport: NativeAPITransport {
+final class URLSessionNativeAPITransport: NativeAPITransport {
     private let session: URLSession
 
-    public init(session sourceSession: URLSession? = nil) {
-        let configuration = sourceSession?.configuration ?? .ephemeral
-        // URLSession retains its delegate for its own lifetime, so the
-        // redirect delegate needs no separate stored property here. That
-        // keeps this class's only stored property the Sendable session.
+    init(configuration: URLSessionConfiguration = .ephemeral) {
         session = URLSession(
             configuration: configuration,
             delegate: RedirectRejectingDelegate(),
@@ -45,8 +49,16 @@ public final class URLSessionNativeAPITransport: NativeAPITransport {
         )
     }
 
-    public func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+    deinit {
+        session.invalidateAndCancel()
+    }
+
+    func data(for request: URLRequest) async throws -> (Data, URLResponse) {
         try await session.data(for: request)
+    }
+
+    func invalidate() {
+        session.invalidateAndCancel()
     }
 }
 
@@ -62,29 +74,13 @@ private final class RedirectRejectingDelegate: NSObject, URLSessionTaskDelegate 
     }
 }
 
-public struct Project: Decodable, Identifiable, Equatable, Sendable {
-    public let id: String
-    public let name: String
-    public let sourcePath: String
-    public let sourceBytes: Int
-    public let created: Double
-    public let updated: Double
-
-    public init(
-        id: String,
-        name: String,
-        sourcePath: String,
-        sourceBytes: Int,
-        created: Double,
-        updated: Double
-    ) {
-        self.id = id
-        self.name = name
-        self.sourcePath = sourcePath
-        self.sourceBytes = sourceBytes
-        self.created = created
-        self.updated = updated
-    }
+struct Project: Decodable, Identifiable, Equatable, Sendable {
+    let id: String
+    let name: String
+    let sourcePath: String
+    let sourceBytes: Int
+    let created: Double
+    let updated: Double
 
     enum CodingKeys: String, CodingKey {
         case id, name, created, updated
@@ -93,121 +89,35 @@ public struct Project: Decodable, Identifiable, Equatable, Sendable {
     }
 }
 
-public struct ProjectListResponse: Decodable, Sendable {
-    public let projects: [Project]
+struct ProjectListResponse: Decodable, Sendable {
+    let projects: [Project]
 }
 
-public struct ProjectResponse: Decodable, Sendable {
-    public let project: Project
-    public let check: CheckStatus?
+struct ProjectResponse: Decodable, Sendable {
+    let project: Project
 }
 
-public struct CheckHistoryEntry: Decodable, Equatable, Sendable {
-    public let at: Double
-    public let stage: String
-    public let progress: Double
-}
+struct SettingsSnapshot: Decodable, Sendable {
+    let version: String
 
-public struct CheckStatus: Decodable, Equatable, Sendable {
-    public let state: String
-    public let stage: String
-    public let progress: Double
-    public let message: String
-    public let error: String
-    public let editorReady: Bool
-    public let history: [CheckHistoryEntry]
-    public let result: JSONValue?
-
-    enum CodingKeys: String, CodingKey {
-        case state, stage, progress, message, error, history, result
-        case editorReady = "editor_ready"
-    }
-
-    public init(from decoder: Decoder) throws {
-        let values = try decoder.container(keyedBy: CodingKeys.self)
-        state = try values.decodeIfPresent(String.self, forKey: .state) ?? "idle"
-        stage = try values.decodeIfPresent(String.self, forKey: .stage) ?? ""
-        progress = try values.decodeIfPresent(Double.self, forKey: .progress) ?? 0
-        message = try values.decodeIfPresent(String.self, forKey: .message) ?? ""
-        error = try values.decodeIfPresent(String.self, forKey: .error) ?? ""
-        editorReady = try values.decodeIfPresent(Bool.self, forKey: .editorReady) ?? false
-        history = try values.decodeIfPresent([CheckHistoryEntry].self, forKey: .history) ?? []
-        result = try values.decodeIfPresent(JSONValue.self, forKey: .result)
-    }
-}
-
-public indirect enum JSONValue: Decodable, Equatable, Sendable {
-    case null
-    case boolean(Bool)
-    case number(Double)
-    case string(String)
-    case array([JSONValue])
-    case object([String: JSONValue])
-
-    public init(from decoder: Decoder) throws {
-        let values = try decoder.singleValueContainer()
-        if values.decodeNil() {
-            self = .null
-        } else if let value = try? values.decode(Bool.self) {
-            self = .boolean(value)
-        } else if let value = try? values.decode(Double.self) {
-            self = .number(value)
-        } else if let value = try? values.decode(String.self) {
-            self = .string(value)
-        } else if let value = try? values.decode([JSONValue].self) {
-            self = .array(value)
-        } else if let value = try? values.decode([String: JSONValue].self) {
-            self = .object(value)
-        } else {
-            throw DecodingError.dataCorruptedError(
-                in: values,
-                debugDescription: "Unsupported JSON value"
-            )
-        }
-    }
-}
-
-public struct SettingsStorageSnapshot: Decodable, Sendable {
-    public let dataRoot: String
-    public let projectsBytes: Int
-    public let modelsBytes: Int
-    public let freeBytes: Int
-    public let totalBytes: Int
-
-    enum CodingKeys: String, CodingKey {
-        case dataRoot = "data_root"
-        case projectsBytes = "projects_bytes"
-        case modelsBytes = "models_bytes"
-        case freeBytes = "free_bytes"
-        case totalBytes = "total_bytes"
-    }
-}
-
-public struct SettingsSnapshot: Decodable, Sendable {
-    public let version: String
-    public let language: String
-    public let storage: SettingsStorageSnapshot?
-
-    public init(from decoder: Decoder) throws {
+    init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         version = try values.decodeIfPresent(String.self, forKey: .version) ?? ""
-        language = try values.decodeIfPresent(String.self, forKey: .language) ?? "auto"
-        storage = try values.decodeIfPresent(SettingsStorageSnapshot.self, forKey: .storage)
     }
 
     private enum CodingKeys: String, CodingKey {
-        case version, language, storage
+        case version
     }
 }
 
 @MainActor
-public final class NativeAPIClient {
+final class NativeAPIClient {
     private let baseURL: URL
     private let token: String
     private let session: any NativeAPITransport
     private let decoder = JSONDecoder()
 
-    public init(
+    init(
         baseURL: URL,
         token: String,
         session: any NativeAPITransport = URLSessionNativeAPITransport()
@@ -220,32 +130,24 @@ public final class NativeAPIClient {
         self.session = session
     }
 
-    public convenience init(
-        baseURL: URL,
-        token: String,
-        session: URLSession
-    ) throws {
-        try self.init(
-            baseURL: baseURL,
-            token: token,
-            session: URLSessionNativeAPITransport(session: session)
-        )
+    func invalidate() {
+        session.invalidate()
     }
 
-    public func listProjects() async throws -> [Project] {
+    func listProjects() async throws -> [Project] {
         let response: ProjectListResponse = try await get(path: "api/projects")
         return response.projects
     }
 
-    public func openProject(id: String) async throws -> Project {
-        guard Self.isValidProjectID(id) else {
+    func openProject(id: String) async throws -> Project {
+        guard Self.isValidResourceID(id) else {
             throw NativeAPIError.invalidProjectID
         }
         let response: ProjectResponse = try await get(path: "api/projects/\(id)")
         return response.project
     }
 
-    public func settings() async throws -> SettingsSnapshot {
+    func settings() async throws -> SettingsSnapshot {
         try await get(path: "api/settings")
     }
 
@@ -271,9 +173,11 @@ public final class NativeAPIClient {
         body: Data? = nil,
         timeout: TimeInterval = 60
     ) async throws -> (Data, HTTPURLResponse) {
-        let requestURL = baseURL.appendingPathComponent(path)
-        guard Self.isTrustedResponseURL(requestURL, relativeTo: baseURL) else {
-            throw NativeAPIError.invalidBaseURL
+        guard let segments = Self.validatedPathSegments(path) else {
+            throw NativeAPIError.invalidPath
+        }
+        let requestURL = segments.reduce(baseURL) { url, segment in
+            url.appendingPathComponent(segment, isDirectory: false)
         }
 
         var request = URLRequest(url: requestURL)
@@ -288,47 +192,74 @@ public final class NativeAPIClient {
         let (data, response) = try await session.data(for: request)
         try Task.checkCancellation()
         guard let httpResponse = response as? HTTPURLResponse,
-              let responseURL = httpResponse.url,
-              Self.isTrustedResponseURL(responseURL, relativeTo: baseURL) else {
+              let responseURL = httpResponse.url else {
             throw NativeAPIError.invalidResponse
+        }
+        guard Self.isTrustedResponseURL(responseURL, relativeTo: baseURL) else {
+            throw NativeAPIError.externalResponse(responseURL)
         }
         return (data, httpResponse)
     }
 
-    private static func isTrustedBaseURL(_ url: URL) -> Bool {
-        guard isTrustedLoopbackHTTPURL(url) else { return false }
-        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
-            return false
+    static func isValidResourceID(_ id: String) -> Bool {
+        !id.isEmpty && id.unicodeScalars.allSatisfy { scalar in
+            switch scalar.value {
+            case 0x30...0x39, 0x41...0x5A, 0x61...0x7A, 0x5F, 0x2D:
+                return true
+            default:
+                return false
+            }
         }
-        return components.path.isEmpty || components.path == "/"
     }
 
-    private static func isTrustedResponseURL(_ url: URL, relativeTo baseURL: URL) -> Bool {
-        guard isTrustedLoopbackHTTPURL(url),
-              let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
-              let baseComponents = URLComponents(url: baseURL, resolvingAgainstBaseURL: false),
-              components.host?.lowercased() == baseComponents.host?.lowercased(),
-              components.port == baseComponents.port else {
-            return false
+    private static func validatedPathSegments(_ path: String) -> [String]? {
+        guard !path.isEmpty, !path.hasPrefix("/"), !path.hasSuffix("/") else {
+            return nil
         }
-        return components.query == nil && components.fragment == nil
+        let segments = path.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        for segment in segments {
+            guard !segment.isEmpty,
+                  segment != ".",
+                  segment != "..",
+                  segment.unicodeScalars.allSatisfy({ scalar in
+                      switch scalar.value {
+                      case 0x21...0x7E:
+                          return scalar != "%" && scalar != "?" && scalar != "#" && scalar != "\\"
+                      default:
+                          return false
+                      }
+                  }) else {
+                return nil
+            }
+        }
+        return segments
     }
 
-    private static func isTrustedLoopbackHTTPURL(_ url: URL) -> Bool {
+    private static func loopbackComponents(for url: URL) -> URLComponents? {
         guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
               components.scheme?.lowercased() == "http",
               components.host?.lowercased() == "127.0.0.1",
               components.port != nil,
               components.user == nil,
               components.password == nil else {
-            return false
+            return nil
         }
-        return true
+        return components
     }
 
-    private static func isValidProjectID(_ id: String) -> Bool {
-        !id.isEmpty && id.unicodeScalars.allSatisfy {
-            CharacterSet.alphanumerics.contains($0) || $0 == "_" || $0 == "-"
+    private static func isTrustedBaseURL(_ url: URL) -> Bool {
+        guard let components = loopbackComponents(for: url) else { return false }
+        return (components.path.isEmpty || components.path == "/")
+            && components.query == nil
+            && components.fragment == nil
+    }
+
+    private static func isTrustedResponseURL(_ url: URL, relativeTo baseURL: URL) -> Bool {
+        guard let components = loopbackComponents(for: url),
+              let baseComponents = loopbackComponents(for: baseURL),
+              components.port == baseComponents.port else {
+            return false
         }
+        return components.query == nil && components.fragment == nil
     }
 }
