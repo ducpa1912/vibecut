@@ -5,13 +5,29 @@ import Security
 import SwiftUI
 import UniformTypeIdentifiers
 
+enum NativeDestination: Hashable {
+    case welcome
+    case project
+}
+
+protocol AudioRecording: AnyObject {
+    func record() -> Bool
+    func stop()
+}
+
+extension AVAudioRecorder: AudioRecording {}
+
 @MainActor
 final class AppModel: ObservableObject {
+    typealias AudioPermissionRequester = @MainActor () async -> Bool
+    typealias AudioRecorderBuilder = @MainActor (URL, [String: Any]) throws -> any AudioRecording
+
     let launchConfiguration: AppLaunchConfiguration
     @Published var url: URL?
     @Published var error: String?
     @Published var projects: [Project] = []
     @Published private(set) var selectedProject: Project?
+    @Published var destination: NativeDestination = .welcome
     @Published private(set) var settings: SettingsSnapshot?
     @Published var isImporting = false
     @Published var notice: String?
@@ -19,30 +35,54 @@ final class AppModel: ObservableObject {
     @Published private(set) var isOpeningProject = false
     @Published private(set) var dataRootPath: String?
     @Published private(set) var showingLegacyUI = false
+    @Published private(set) var legacyProjectID: String?
 
     var endpointDescription: String {
         baseURL?.absoluteString ?? "Not connected"
+    }
+
+    var isRecording: Bool {
+        recorder != nil
+    }
+
+    var isLegacySurfaceActive: Bool {
+        !launchConfiguration.usesNativeUI || showingLegacyUI
+    }
+
+    var legacyURL: URL? {
+        url.map { Self.legacyLaunchURL(from: $0, projectID: legacyProjectID) }
     }
 
     private var sidecar: Sidecar?
     private var baseURL: URL?
     private var dataRoot: URL?
     private var apiClient: NativeAPIClient?
+    private let requestAudioAccess: AudioPermissionRequester
+    private let makeAudioRecorder: AudioRecorderBuilder
     private var isStarting = false
-    private var recorder: AVAudioRecorder?
+    private var recorder: (any AudioRecording)?
     private var recordingURL: URL?
+    private var recordingGeneration: UInt64 = 0
     private var requestTask: Task<Void, Never>?
     private var terminationObserver: WillTerminateObserver?
 
     init(
         configuration: AppLaunchConfiguration = .current,
         apiClient: NativeAPIClient? = nil,
-        dataRoot: URL? = nil
+        dataRoot: URL? = nil,
+        requestAudioAccess: @escaping AudioPermissionRequester = {
+            await AVCaptureDevice.requestAccess(for: .audio)
+        },
+        makeAudioRecorder: @escaping AudioRecorderBuilder = { url, settings in
+            try AVAudioRecorder(url: url, settings: settings)
+        }
     ) {
         launchConfiguration = configuration
         self.apiClient = apiClient
         self.dataRoot = dataRoot
         self.dataRootPath = dataRoot?.path
+        self.requestAudioAccess = requestAudioAccess
+        self.makeAudioRecorder = makeAudioRecorder
         terminationObserver = WillTerminateObserver { [weak self] in
             MainActor.assumeIsolated { self?.stop() }
         }
@@ -77,8 +117,19 @@ final class AppModel: ObservableObject {
     }
 
     func startRecording() async throws -> String {
+        guard isLegacySurfaceActive else { throw CancellationError() }
         guard let dataRoot else { throw ImportError.noDataRoot }
-        let granted = await AVCaptureDevice.requestAccess(for: .audio)
+        recordingGeneration &+= 1
+        let generation = recordingGeneration
+        stopActiveRecorder()
+
+        let granted = await requestAudioAccess()
+        guard !Task.isCancelled,
+              recordingGeneration == generation,
+              self.dataRoot != nil,
+              isLegacySurfaceActive else {
+            throw CancellationError()
+        }
         guard granted else {
             throw SidecarError.failedToStart("Microphone access is off. Allow it in System Settings > Privacy & Security > Microphone.")
         }
@@ -92,15 +143,24 @@ final class AppModel: ObservableObject {
             AVLinearPCMBitDepthKey: 16,
             AVLinearPCMIsFloatKey: false,
         ]
-        recorder = try AVAudioRecorder(url: url, settings: settings)
-        recordingURL = url
-        guard recorder?.record() == true else {
+        let newRecorder = try makeAudioRecorder(url, settings)
+        guard newRecorder.record() else {
+            recorder = nil
+            recordingURL = nil
             throw SidecarError.failedToStart("The microphone could not start recording.")
         }
+        recorder = newRecorder
+        recordingURL = url
         return url.path
     }
 
     func stopRecording() -> String? {
+        recordingGeneration &+= 1
+        return stopActiveRecorder()
+    }
+
+    @discardableResult
+    private func stopActiveRecorder() -> String? {
         recorder?.stop()
         recorder = nil
         defer { recordingURL = nil }
@@ -113,8 +173,7 @@ final class AppModel: ObservableObject {
     func stop() {
         requestTask?.cancel()
         requestTask = nil
-        recorder?.stop()
-        recorder = nil
+        _ = stopRecording()
         sidecar?.stop()
         sidecar = nil
         apiClient?.invalidate()
@@ -125,11 +184,13 @@ final class AppModel: ObservableObject {
         url = nil
         projects = []
         selectedProject = nil
+        destination = .welcome
         settings = nil
         notice = nil
         isLoadingProjects = false
         isOpeningProject = false
         showingLegacyUI = false
+        legacyProjectID = nil
         error = nil
     }
 
@@ -142,6 +203,7 @@ final class AppModel: ObservableObject {
             if let selectedProject,
                !projects.contains(where: { $0.id == selectedProject.id }) {
                 self.selectedProject = nil
+                destination = .welcome
             }
         } catch is CancellationError {
             return
@@ -174,6 +236,7 @@ final class AppModel: ObservableObject {
         defer { isOpeningProject = false }
         do {
             selectedProject = try await apiClient.openProject(id: project.id)
+            destination = .project
             notice = nil
         } catch is CancellationError {
             return
@@ -182,17 +245,44 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func showLegacyUI() {
+    func showLegacyUI(projectID: String? = nil) {
+        if let projectID, NativeAPIClient.isValidResourceID(projectID) {
+            legacyProjectID = projectID
+        } else {
+            legacyProjectID = nil
+        }
         showingLegacyUI = true
     }
 
+    func showLegacyUIForCurrentContext() {
+        showLegacyUI(projectID: destination == .project ? selectedProject?.id : nil)
+    }
+
     func returnToNativeUI() {
+        _ = stopRecording()
         showingLegacyUI = false
+        legacyProjectID = nil
     }
 
     func showWelcome() {
+        _ = stopRecording()
         showingLegacyUI = false
+        legacyProjectID = nil
         selectedProject = nil
+        destination = .welcome
+    }
+
+    static func legacyLaunchURL(from baseLaunchURL: URL, projectID: String?) -> URL {
+        guard let projectID,
+              NativeAPIClient.isValidResourceID(projectID),
+              var components = URLComponents(url: baseLaunchURL, resolvingAgainstBaseURL: false)
+        else {
+            return baseLaunchURL
+        }
+        components.queryItems = [
+            URLQueryItem(name: "route", value: "project/\(projectID)/check"),
+        ]
+        return components.url ?? baseLaunchURL
     }
 
     func importVideo(mode: String = "new", projectID: String? = nil) async -> Bool {

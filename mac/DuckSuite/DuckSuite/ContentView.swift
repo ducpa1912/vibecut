@@ -17,7 +17,7 @@ struct ContentView: View {
                     startupErrorView(error, nativeIdentifiers: true)
                 } else if let url = model.url {
                     if model.showingLegacyUI {
-                        legacyWebView(url)
+                        legacyWebView(model.legacyURL ?? url)
                             .navigationTitle("Legacy Interface")
                             .toolbar {
                                 ToolbarItem(placement: .primaryAction) {
@@ -122,7 +122,7 @@ private extension View {
     }
 }
 
-private struct WebView: NSViewRepresentable {
+struct WebView: NSViewRepresentable {
     let url: URL
     let onImport: @MainActor (String, String?) async -> Bool
     let onImportNotice: @MainActor () -> String?
@@ -133,40 +133,39 @@ private struct WebView: NSViewRepresentable {
     let onChooseFillModelFolder: @MainActor () async -> (path: String?, error: String?)
 
     func makeNSView(context: Context) -> WKWebView {
+        Self.makeWebView(coordinator: context.coordinator)
+    }
+
+    func updateNSView(_ view: WKWebView, context: Context) {
+        context.coordinator.loadIfNeeded(url, in: view)
+    }
+
+    static func dismantleNSView(_ nsView: WKWebView, coordinator: Coordinator) {
+        coordinator.dismantle(webView: nsView)
+    }
+
+    @MainActor
+    static func makeWebView(coordinator: Coordinator) -> DropWebView {
         let configuration = WKWebViewConfiguration()
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
         configuration.websiteDataStore = .nonPersistent()
 
-        let controller = WKUserContentController()
-        controller.add(context.coordinator, name: "duck")
-        configuration.userContentController = controller
-
         let view = DropWebView(frame: .zero, configuration: configuration)
-        view.navigationDelegate = context.coordinator
-        view.uiDelegate = context.coordinator
-        view.underPageBackgroundColor = .clear
-        view.onFiles = { urls in
-            guard let first = urls.first else { return }
-            view.evaluateJavaScript("window.duckProjectId ? window.duckProjectId() : ''") { value, _ in
-                let projectID = (value as? String) ?? ""
-                Task { @MainActor in
-                    let imported = await onDropFiles(first, projectID)
-                    if imported {
-                        view.reload()
-                    } else if let message = onImportNotice(), !message.isEmpty {
-                        context.coordinator.callJS("window.duckImportError", message)
-                    }
-                }
-            }
-        }
-        context.coordinator.webView = view
+        configure(webView: view, coordinator: coordinator)
         return view
     }
 
-    func updateNSView(_ view: WKWebView, context: Context) {
-        if view.url != url {
-            view.load(URLRequest(url: url))
+    @MainActor
+    static func configure(webView view: DropWebView, coordinator: Coordinator) {
+        view.configuration.userContentController.add(coordinator, name: "duck")
+        view.navigationDelegate = coordinator
+        view.uiDelegate = coordinator
+        view.underPageBackgroundColor = .clear
+        view.onFiles = { [weak view, weak coordinator] urls in
+            guard let view, let coordinator else { return }
+            coordinator.handleDroppedFiles(urls, in: view)
         }
+        coordinator.webView = view
     }
 
     func makeCoordinator() -> Coordinator {
@@ -181,8 +180,11 @@ private struct WebView: NSViewRepresentable {
         )
     }
 
+    @MainActor
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
         weak var webView: WKWebView?
+        private(set) var isDismantled = false
+        var loadedURL: URL?
         private let onImport: @MainActor (String, String?) async -> Bool
         private let onImportNotice: @MainActor () -> String?
         private let onDropFiles: @MainActor (URL, String) async -> Bool
@@ -190,8 +192,12 @@ private struct WebView: NSViewRepresentable {
         private let onRecordStop: @MainActor () -> String?
         private let onChooseModelFolder: @MainActor (String) async -> (path: String?, error: String?)
         private let onChooseFillModelFolder: @MainActor () async -> (path: String?, error: String?)
+        private var activeTasks: [UUID: Task<Void, Never>] = [:]
         nonisolated(unsafe) private var mouseDownEvent: NSEvent?
         nonisolated(unsafe) private var mouseMonitor: Any?
+
+        var hasMouseMonitor: Bool { mouseMonitor != nil }
+        var activeTaskCount: Int { activeTasks.count }
 
         init(
             onImport: @escaping @MainActor (String, String?) async -> Bool,
@@ -222,12 +228,70 @@ private struct WebView: NSViewRepresentable {
             }
         }
 
+        func loadIfNeeded(_ url: URL, in view: WKWebView) {
+            guard !isDismantled, loadedURL != url else { return }
+            loadedURL = url
+            view.load(URLRequest(url: url))
+        }
+
+        func dismantle(webView: WKWebView) {
+            guard !isDismantled else { return }
+            isDismantled = true
+            let tasks = activeTasks.values
+            activeTasks.removeAll()
+            for task in tasks {
+                task.cancel()
+            }
+            if let monitor = mouseMonitor {
+                NSEvent.removeMonitor(monitor)
+                mouseMonitor = nil
+            }
+            mouseDownEvent = nil
+            webView.configuration.userContentController.removeScriptMessageHandler(forName: "duck")
+            webView.navigationDelegate = nil
+            webView.uiDelegate = nil
+            (webView as? DropWebView)?.onFiles = nil
+            webView.stopLoading()
+            self.webView = nil
+            loadedURL = nil
+        }
+
+        func handleDroppedFiles(_ urls: [URL], in view: WKWebView) {
+            guard !isDismantled, let first = urls.first else { return }
+            view.evaluateJavaScript("window.duckProjectId ? window.duckProjectId() : ''") { [weak self] value, _ in
+                let projectID = (value as? String) ?? ""
+                Task { @MainActor [weak self] in
+                    guard let self, !self.isDismantled else { return }
+                    self.trackTask { [weak self] in
+                        guard let self, !self.isDismantled else { return }
+                        let imported = await self.onDropFiles(first, projectID)
+                        guard !self.isDismantled, !Task.isCancelled else { return }
+                        if imported {
+                            self.webView?.reload()
+                        } else if let message = self.onImportNotice(), !message.isEmpty {
+                            self.callJS("window.duckImportError", message)
+                        }
+                    }
+                }
+            }
+        }
+
         func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
                      initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor @Sendable ([URL]?) -> Void) {
+            guard !isDismantled else {
+                completionHandler(nil)
+                return
+            }
             let panel = NSOpenPanel()
             panel.canChooseDirectories = parameters.allowsDirectories
             panel.allowsMultipleSelection = parameters.allowsMultipleSelection
-            panel.begin { result in completionHandler(result == .OK ? panel.urls : nil) }
+            panel.begin { [weak self] result in
+                guard let self, !self.isDismantled else {
+                    completionHandler(nil)
+                    return
+                }
+                completionHandler(result == .OK ? panel.urls : nil)
+            }
         }
 
         func userContentController(
@@ -235,19 +299,25 @@ private struct WebView: NSViewRepresentable {
             didReceive message: WKScriptMessage
         ) {
             guard
+                !isDismantled,
                 message.name == "duck",
-                let body = message.body as? [String: Any],
-                let type = body["type"] as? String
+                let body = message.body as? [String: Any]
             else { return }
+            handleScriptMessage(body)
+        }
+
+        func handleScriptMessage(_ body: [String: Any]) {
+            guard !isDismantled, let type = body["type"] as? String else { return }
 
             if type == "import" {
                 let mode = (body["mode"] as? String) ?? "new"
                 let projectID = (body["projectId"] as? String).flatMap {
                     $0.isEmpty ? nil : $0
                 }
-                Task { @MainActor [weak self] in
-                    guard let self else { return }
+                trackTask { [weak self] in
+                    guard let self, !self.isDismantled else { return }
                     let imported = await self.onImport(mode, projectID)
+                    guard !self.isDismantled, !Task.isCancelled else { return }
                     if imported {
                         self.webView?.reload()
                     } else if let message = self.onImportNotice(), !message.isEmpty {
@@ -265,12 +335,16 @@ private struct WebView: NSViewRepresentable {
             }
 
             if type == "recordStart" {
-                Task { @MainActor [weak self] in
-                    guard let self else { return }
+                trackTask { [weak self] in
+                    guard let self, !self.isDismantled else { return }
                     do {
                         let path = try await self.onRecordStart()
+                        guard !self.isDismantled, !Task.isCancelled else { return }
                         self.callJS("window.duckRecordingStarted", path)
+                    } catch is CancellationError {
+                        return
                     } catch {
+                        guard !self.isDismantled, !Task.isCancelled else { return }
                         self.callJS("window.duckRecordingError", error.localizedDescription)
                     }
                 }
@@ -280,15 +354,17 @@ private struct WebView: NSViewRepresentable {
             if type == "recordStop" {
                 let path = onRecordStop() ?? ""
                 callJS("window.duckRecordingStopped", path)
+                return
             }
 
             if type == "chooseModelFolder" {
                 let target = (body["target"] as? String) ?? "translation"
-                Task { @MainActor [weak self] in
-                    guard let self else { return }
+                trackTask { [weak self] in
+                    guard let self, !self.isDismantled else { return }
                     let result = target == "fill"
                         ? await self.onChooseFillModelFolder()
                         : await self.onChooseModelFolder(target)
+                    guard !self.isDismantled, !Task.isCancelled else { return }
                     if let path = result.path {
                         self.callJS("window.duckModelFolder", [path, target])
                     } else if let error = result.error {
@@ -299,14 +375,24 @@ private struct WebView: NSViewRepresentable {
             }
         }
 
+        private func trackTask(_ operation: @escaping @MainActor () async -> Void) {
+            let id = UUID()
+            activeTasks[id] = Task { @MainActor [weak self] in
+                defer { self?.activeTasks.removeValue(forKey: id) }
+                await operation()
+            }
+        }
+
         func callJS(_ function: String, _ value: String) {
-            guard let data = try? JSONSerialization.data(withJSONObject: [value]),
+            guard !isDismantled,
+                  let data = try? JSONSerialization.data(withJSONObject: [value]),
                   let json = String(data: data, encoding: .utf8) else { return }
             webView?.evaluateJavaScript("\(function)(\(json)[0])")
         }
 
         func callJS(_ function: String, _ values: [String]) {
-            guard let data = try? JSONSerialization.data(withJSONObject: values),
+            guard !isDismantled,
+                  let data = try? JSONSerialization.data(withJSONObject: values),
                   let json = String(data: data, encoding: .utf8) else { return }
             webView?.evaluateJavaScript("\(function)(\(json))")
         }
@@ -315,7 +401,7 @@ private struct WebView: NSViewRepresentable {
             _ webView: WKWebView,
             decidePolicyFor navigationAction: WKNavigationAction
         ) async -> WKNavigationActionPolicy {
-            guard let url = navigationAction.request.url else {
+            guard !isDismantled, let url = navigationAction.request.url else {
                 return .cancel
             }
             if url.scheme == "http", url.host == "127.0.0.1" {
@@ -330,7 +416,7 @@ private struct WebView: NSViewRepresentable {
 }
 
 
-private final class DropWebView: WKWebView {
+class DropWebView: WKWebView {
     var onFiles: (([URL]) -> Void)?
 
     override init(frame: CGRect, configuration: WKWebViewConfiguration) {

@@ -1,16 +1,10 @@
 import SwiftUI
 
-private enum NativeDestination: Hashable {
-    case welcome
-    case project
-}
-
 struct NativeShellView: View {
     @EnvironmentObject private var model: AppModel
-    @State private var selection: NativeDestination = .welcome
 
     private var detailTitle: String {
-        if selection == .project, let project = model.selectedProject {
+        if model.destination == .project, let project = model.selectedProject {
             return project.name
         }
         return "DuckSuite"
@@ -18,7 +12,7 @@ struct NativeShellView: View {
 
     var body: some View {
         NavigationSplitView {
-            NativeSidebar(selection: $selection)
+            NativeSidebar(selection: $model.destination)
         } detail: {
             detailView
                 .navigationTitle(detailTitle)
@@ -36,7 +30,7 @@ struct NativeShellView: View {
             }
             ToolbarItem(id: "legacy", placement: .primaryAction) {
                 Button {
-                    model.showLegacyUI()
+                    model.showLegacyUIForCurrentContext()
                 } label: {
                     // HStack prevents NSToolbarItem from collapsing a top-level Label to icon-only.
                     HStack(spacing: 0) {
@@ -56,14 +50,11 @@ struct NativeShellView: View {
                 .help("Settings (⌘,)")
             }
         }
-        .onChange(of: model.selectedProject?.id, initial: true) { _, projectID in
-            selection = projectID == nil ? .welcome : .project
-        }
     }
 
     @ViewBuilder
     private var detailView: some View {
-        if selection == .project, let project = model.selectedProject {
+        if model.destination == .project, let project = model.selectedProject {
             NativeProjectView(project: project)
         } else {
             NativeWelcomeView()
@@ -278,7 +269,7 @@ private struct NativeProjectView: View {
                         .foregroundStyle(.secondary)
 
                     Button {
-                        model.showLegacyUI()
+                        model.showLegacyUI(projectID: project.id)
                     } label: {
                         Label("Open in Legacy Interface", systemImage: "rectangle.on.rectangle")
                     }

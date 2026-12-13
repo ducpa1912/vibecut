@@ -133,7 +133,7 @@ private struct NativeDuckSuiteApp: App {
                     if model.showingLegacyUI {
                         model.returnToNativeUI()
                     } else {
-                        model.showLegacyUI()
+                        model.showLegacyUIForCurrentContext()
                     }
                 }
                 .keyboardShortcut("l", modifiers: [.command, .option])
