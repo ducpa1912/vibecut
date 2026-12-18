@@ -604,7 +604,19 @@ async function run(viewport) {
   // not reuse the first set just because a render already happened. Space on a
   // focused checkbox must keep its native toggle and focus after the repaint.
   await page.locator('[data-found-index="1"] [data-found-tick]').focus();
-  await page.keyboard.press("Space");
+  await page.keyboard.down("Space");
+  const keyboardFrame = page.waitForResponse((response) =>
+    /\/frame\/source$/.test(response.url()) && response.request().method() === "POST");
+  await page.evaluate(() => {
+    const scrub = document.querySelector("#clean-scrub");
+    scrub.value = String(Number(scrub.value) + 0.25);
+    scrub.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const keyboardFrameResponse = await keyboardFrame;
+  assert(keyboardFrameResponse.ok(), `${label}: the keyboard frame request failed`);
+  assert(await keyboardFrameResponse.finished() === null,
+    `${label}: the keyboard frame request did not complete`);
+  await page.keyboard.up("Space");
   const keyboardTick = await page.evaluate(() => ({
     checked: document.querySelector('[data-found-index="1"] [data-found-tick]')?.checked === true,
     focus: document.activeElement?.dataset?.foundTick || "",
@@ -881,6 +893,11 @@ async function run(viewport) {
   textOrder = [];
   assert(await page.locator("#clean-layers [data-clean-eye]").count() > 0,
     `${label}: no source Clean row to edit`);
+  const cutLookup = page.waitForResponse((response) =>
+    response.request().method() === "POST"
+      && new URL(response.url()).pathname === "/api/classic/jobs/j1/text"
+      && response.request().postDataJSON().clips.some((clip) => clip.role !== "source"),
+  { timeout: 30000 });
   await page.evaluate(() => {
     document.querySelector("#clean-layers [data-clean-eye]")?.click();
     document.querySelector("#source-clean-reel").click();
@@ -888,9 +905,13 @@ async function run(viewport) {
   await page.waitForFunction(() =>
     !document.body.classList.contains("source-mode"),
   null, { timeout: 30000 });
+  const cutResponse = await cutLookup;
+  assert(cutResponse.ok(), `${label}: the cut lookup failed (${cutResponse.status()})`);
+  assert(await cutResponse.finished() === null, `${label}: the cut lookup did not complete`);
   const putDone = textOrder.indexOf("source-put-done");
   const cutStart = textOrder.indexOf("cut-lookup-start");
   assert(putDone >= 0, `${label}: the pending source save never ran`);
+  assert(cutStart >= 0, `${label}: the cut lookup never ran`);
   assert(cutStart > putDone,
     `${label}: the cut lookup ran before the source save (${textOrder.join(" | ")})`);
 

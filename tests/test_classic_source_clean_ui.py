@@ -53,7 +53,7 @@ def test_ingest_offers_clean_video_as_primary_and_dissect_as_secondary():
 
 def test_extraction_only_jobs_open_source_clean_without_analysis_polling():
     js = script()
-    routing = between(js, "async function openJob(id)", "function prepareResult(job)")
+    routing = between(js, "async function openJob(id)", "function prepareResult(")
     assert 'if (job.status === "source_ready")' in routing
     assert 'job.status === "source_ready" || job.mode === "clean"' not in routing
     assert "await prepareSourceClean(job);" in routing
@@ -61,7 +61,7 @@ def test_extraction_only_jobs_open_source_clean_without_analysis_polling():
         routing, 'if (job.status === "source_ready"', "if (job.status === \"ready\")",
     )
 
-    source = between(js, "async function prepareSourceClean(job)", "function prepareResult(job)")
+    source = between(js, "async function prepareSourceClean(job)", "function prepareResult(")
     assert "startAnalysisPoll" not in source
     assert "prepareResult(" not in source
     assert 'state.cleanScope = "source";' in source
@@ -190,7 +190,7 @@ def test_source_rail_reuses_the_clean_panel_and_names_every_state():
     assert "Open the cut from Recent cuts" not in js
     assert 'id="source-clean-analysis-back"' in html
     assert "await persistClassicText(classicPlanClips());" in js
-    assert "async function prepareResult(job)" in js
+    assert "async function prepareResult(" in js
     assert "deletedClean: new Map()" in js
     assert "function pendingCleanDeletes(" in js
     assert "function cleanIdentityToken(" in js
