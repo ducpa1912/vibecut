@@ -146,6 +146,24 @@ def _tagged_heygen(tag: str) -> str:
     return f"[{raw}]" if raw in HEYGEN_TAGS else f"[{raw}]"
 
 
+def minimax_spans(script: str, default: str):
+    """Yield spoken spans and their delivery; moment tags stay in the text."""
+    start = 0
+    emotion = default
+    for match in _TAG.finditer(script):
+        tag = _clean_tag(match.group(1))
+        if tag in MINIMAX_EVENTS or tag in MINIMAX_PAUSES:
+            continue
+        if not (_emotion_of_tag(tag) or tag in MINIMAX_EMOTIONS or tag in MINIMAX_FROM_TAG or tag == "whisper"):
+            continue
+        if script[start:match.start()].strip():
+            yield script[start:match.start()], emotion
+        start = match.end()
+        emotion = tag
+    if script[start:].strip():
+        yield script[start:], emotion
+
+
 def prepare(text: str, engine: str, emotion: str = "") -> dict[str, Any]:
     """Adapt one line for one engine.
 
@@ -159,14 +177,14 @@ def prepare(text: str, engine: str, emotion: str = "") -> dict[str, Any]:
         # Keep HeyGen's own tags, lowercase the known ones, and add the chosen
         # emotion before the first words when the script has no span tag.
         tags = [_clean_tag(match) for match in _TAG.findall(original)]
-        has_span = any(_emotion_of_tag(tag) or tag in HEYGEN_DELIVERY for tag in tags)
+        has_span = any(tag not in HEYGEN_EVENTS for tag in tags)
         body = original
         for raw in _TAG.findall(original):
             clean = _clean_tag(raw)
             if clean in HEYGEN_TAGS:
                 body = body.replace(f"[{raw}]", _tagged_heygen(clean), 1)
             else:
-                notes.append(f"HeyGen does not know [{clean}]; it is left in the script and is not spoken.")
+                notes.append(f"[{clean}] is outside the local picker and is passed through to HeyGen.")
         chosen = _clean_tag(emotion)
         if chosen and chosen != "auto" and not has_span:
             tag = chosen
@@ -264,7 +282,7 @@ def hint(engine: str) -> str:
     if engine == HEYGEN:
         return "HeyGen tags in the script: [sad], [slightly angry], [whispers], [laughs], [pause]. Tags last about one sentence."
     if engine == MINIMAX:
-        return "MiniMax uses the emotion picker, plus (laughs), (sighs) and <#0.5#> pauses in the script. Speech 2.8 has no whisper."
+        return "Use one emotion for the full request. HeyGen supports inline expression changes. Use (sighs) or <#0.5#> for a single beat. Speech 2.8 has no whisper; Voice Room uses calm."
     return "This voice does not read emotion tags."
 
 

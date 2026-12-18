@@ -114,6 +114,10 @@ def test_a_429_is_retried_before_the_line_fails(monkeypatch, tmp_path):
     tts._openrouter_voice("Hello", "bram", output, engine="heygen", model="heygen/heygen-voice-1-turbo")
     assert len(calls) == 3
     assert output.is_file()
+    calls.clear()
+    with pytest.raises(tts.audio.AudioError):
+        tts._openrouter_voice("Hello", "bram", output, engine="heygen", attempts=1)
+    assert len(calls) == 1
 
 
 def test_a_daily_quota_is_not_retried_and_is_explained(monkeypatch, tmp_path):
@@ -174,6 +178,9 @@ def test_minimax_request_carries_the_emotion_and_clean_text(monkeypatch, tmp_pat
     tts._minimax_voice("I missed you.", "female-shaonv", tmp_path / "out.wav", emotion="sad")
     assert seen["body"]["voice_setting"]["emotion"] == "sad"
     assert seen["body"]["text"] == "I missed you."
+    for automatic in ("", "auto"):
+        tts._minimax_voice("Hello.", "female-shaonv", tmp_path / "auto.wav", emotion=automatic)
+        assert "emotion" not in seen["body"]["voice_setting"]
 
 
 def test_voiceover_prepares_each_line_for_the_selected_engine(monkeypatch, tmp_path):
@@ -185,7 +192,7 @@ def test_voiceover_prepares_each_line_for_the_selected_engine(monkeypatch, tmp_p
     monkeypatch.setattr(stt, "_whisper_command", lambda: None)
     calls = []
 
-    def fake_sample(engine, voice, text, cache, rate=1.0, language="", emotion=""):
+    def fake_sample(engine, voice, text, cache, rate=1.0, language="", emotion="", model="", **options):
         calls.append((engine, text, emotion))
         path = Path(cache) / f"line-{len(calls)}.wav"
         path.write_bytes(b"RIFF" + b"0" * 64)
@@ -203,17 +210,15 @@ def test_voiceover_prepares_each_line_for_the_selected_engine(monkeypatch, tmp_p
     api = TestClient(app.app)
     reply = api.post("/api/voices/voiceovers", json={
         "engine": "minimax", "voice": "female-shaonv",
-        "text": "[sad] I missed you. [laughs] It is late.",
+        "text": "Hello. [sad] I missed you. [laughs] It is late, [scared] who is there?",
     })
-    assert reply.status_code == 200, reply.text
-    assert calls == [
-        ("minimax", "I missed you.", "sad"),
-        ("minimax", "(laughs) It is late.", ""),
-    ]
-    take = reply.json()
-    assert take["settings"]["emotion"] == ""
-    assert take["chunks"][0]["emotion"] == "sad"
-    assert take["chunks"][0]["spoken"] == "I missed you."
+    assert reply.status_code == 400
+    assert calls == []
+    reply = api.post("/api/voices/voiceovers", json={
+        "engine": "minimax", "voice": "female-shaonv", "text": "[sad] Hello. [laughs] Goodbye.",
+    })
+    assert reply.status_code == 200
+    assert calls == [("minimax", "Hello. (laughs) Goodbye.", "sad")]
 
 
 def test_heygen_voiceover_keeps_tags_in_the_text(monkeypatch, tmp_path):
@@ -221,7 +226,7 @@ def test_heygen_voiceover_keeps_tags_in_the_text(monkeypatch, tmp_path):
     monkeypatch.setattr(stt, "_whisper_command", lambda: None)
     calls = []
 
-    def fake_sample(engine, voice, text, cache, rate=1.0, language="", emotion=""):
+    def fake_sample(engine, voice, text, cache, rate=1.0, language="", emotion="", model="", **options):
         calls.append((text, emotion))
         path = Path(cache) / f"line-{len(calls)}.wav"
         path.write_bytes(b"RIFF" + b"0" * 64)
@@ -237,11 +242,19 @@ def test_heygen_voiceover_keeps_tags_in_the_text(monkeypatch, tmp_path):
     import app
 
     api = TestClient(app.app)
+    script = "[sad] " + "Wait… " * 832 + "OK"
+    assert len(script) == 5000
     reply = api.post("/api/voices/voiceovers", json={
-        "engine": "heygen", "voice": "bram", "text": "[sad] I missed you.",
+        "engine": "heygen", "voice": "bram", "text": script,
     })
     assert reply.status_code == 200, reply.text
-    assert calls == [("[sad] I missed you.", "")]
+    assert calls == [(script, "")]
+    assert reply.json()["model"] == tts.DEFAULT_MODELS["heygen"]
+    take = reply.json()
+    assert take["voice_name"] == "bram"
+    assert take["started"] <= take["created"]
+    assert take["label"] == voice_takes.generation_title(take["model"], "bram", take["started"])
+    assert "missed you" not in take["label"]
 
 
 def test_catalog_exposes_the_tag_options_and_the_page_uses_them():
@@ -255,3 +268,18 @@ def test_catalog_exposes_the_tag_options_and_the_page_uses_them():
     page = (P(__file__).resolve().parents[1] / "static" / "voice" / "next.js").read_text()
     assert "emotionRows" in page and "Emotion" in page
     assert "emotion: scriptEmotion" in page
+
+def test_automatic_preview_never_promotes_a_midline_emotion():
+    import app
+    response = TestClient(app.app).post("/api/voices/sample", json={
+        "engine": "minimax", "text": "Hello, [scared] who is there?", "emotion": "auto",
+    })
+    assert response.status_code == 400
+    assert "Voiceover" in response.json()["detail"]
+
+
+def test_automatic_preserves_only_authored_heygen_directions():
+    for default in ("auto", ""):
+        text = "Hello, [scared] who is there?"
+        assert voice_tags.prepare(text, "heygen", default)["text"] == text
+        assert voice_tags.prepare("Hello.", "heygen", default)["text"] == "Hello."

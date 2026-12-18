@@ -33,6 +33,7 @@ OWNED_MODULES = frozenset({
     "routes_voice_clone.py",
     "voice_audio.py",
     "voice_errors.py",
+    "voice_library.py",
     "voice_persona.py",
     "voice_readiness.py",
     "voice_reference.py",

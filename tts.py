@@ -828,7 +828,7 @@ def _openrouter_retry_delay(exc: urllib.error.HTTPError, attempt: int) -> float:
 
 def _openrouter_voice(
     text: str, voice: str, output: Path, rate: float = 1.0, engine: str = "fish",
-    model: str = "", timeout: float = 300,
+    model: str = "", timeout: float = 300, attempts: int = OPENROUTER_RETRIES,
 ) -> None:
     require_live_clone(voice)
     cloned = engine == "heygen" and voice_clone.is_clone(voice)
@@ -877,7 +877,7 @@ def _openrouter_voice(
         method="POST",
     )
     content = None
-    for attempt in range(OPENROUTER_RETRIES):
+    for attempt in range(attempts):
         try:
             with urllib.request.urlopen(request, timeout=max(10, timeout)) as response:
                 content = response.read()
@@ -896,7 +896,7 @@ def _openrouter_voice(
             if (
                 exc.code in OPENROUTER_RETRY_CODES
                 and not daily
-                and attempt < OPENROUTER_RETRIES - 1
+                and attempt < attempts - 1
             ):
                 time.sleep(_openrouter_retry_delay(exc, attempt))
                 continue
@@ -951,6 +951,7 @@ def synthesize_line(
     *,
     model: str = "",
     timeout: float = 300,
+    attempts: int = OPENROUTER_RETRIES,
     language: str = "",
     emotion: str = "",
 ) -> Path:
@@ -980,6 +981,7 @@ def synthesize_line(
     elif engine in OPENROUTER_ENGINES:
         audio._openrouter_voice(
             text, voice, target, rate, engine, model=model, timeout=timeout,
+            **({"attempts": attempts} if attempts != OPENROUTER_RETRIES else {}),
         )
     else:
         raise audio.AudioError(f"Unknown voice engine {engine!r}.")
@@ -1047,6 +1049,7 @@ def voice_sample(
     rate: float = 1.0,
     *,
     model: str = "",
+    attempts: int = OPENROUTER_RETRIES,
     language: str = "",
     emotion: str = "",
 ) -> Path:
@@ -1057,6 +1060,8 @@ def voice_sample(
     if target.is_file() and target.stat().st_size > 512:
         return target
     extra: dict[str, Any] = {}
+    if attempts != OPENROUTER_RETRIES:
+        extra["attempts"] = attempts
     if model:
         extra["model"] = model
     if language:

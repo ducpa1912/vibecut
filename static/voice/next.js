@@ -34,7 +34,7 @@ const LINE_KEY = "vibecut.voice.testline.v1";
 const RATE_KEY = "vibecut.voice.rate.v1";
 const SCRIPT_KEY = "vibecut.voice.script.v1";
 const VOICE_KEY = "vibecut.voice.pick.v1";
-const VIEWS = ["library", "create", "compare", "recent", "settings"];
+const VIEWS = ["recordings", "library", "create", "compare", "recent", "settings"];
 const NAV = [
   ["library", "Library", "01"],
   ["create", "Create", "02"],
@@ -134,15 +134,14 @@ let script = String(stored(SCRIPT_KEY, ""));
 let scriptVoice = String(stored(VOICE_KEY, ""));
 let scriptRate = rate;
 let scriptEmotion = "auto";
-let scriptState = "idle";
-let scriptStage = "";
-let scriptSeconds = 0;
+const generationQueue = [];
+let runQueue = false;
+const activeJobs = new Map();
+const queueLimit = 50;
+let concurrency = Math.min(5, Math.max(1, parseInt(stored("voice.concurrency", "1"), 10) || 1));
+const generationLog = [];
 let scriptResult = null;
 let scriptError = "";
-let scriptTask = "";
-let scriptAbort = null;
-let scriptTimer = 0;
-let scriptPoll = 0;
 
 let mainEl = null;
 let playerRefs = null;
@@ -214,7 +213,7 @@ function stopVoice() {
   updatePlayer();
 }
 
-async function startPlayback({ key, label, pending, start, entry }) {
+async function startPlayback({ key, label, pending, start, entry, onEnded }) {
   haltPlayback();
   const token = playToken;
   playPhase = "generating";
@@ -239,6 +238,7 @@ async function startPlayback({ key, label, pending, start, entry }) {
       playPlayer = null;
       setNotice(failed ? `Could not play ${label}.` : "", failed ? "bad" : "");
       updatePlayer();
+      if (!failed) onEnded?.();
     };
     player.addEventListener("ended", () => finish(false), { once: true });
     player.addEventListener("error", () => finish(true), { once: true });
@@ -301,14 +301,14 @@ function replayRecent(entry) {
   playSelection({ kind: "stock", engine: entry.engine, voice: entry.voice, label: entry.label });
 }
 
-function playTake(take) {
+function playTake(take, onEnded) {
   const key = `take:${take.id}`;
-  if (isPlaying(key)) {
+  if (!onEnded && isPlaying(key)) {
     stopVoice();
     return;
   }
   void startPlayback({
-    key,
+    key, onEnded,
     label: take.label || "this take",
     pending: "Playing this take…",
     start: () => playTakeAudio(take),
@@ -325,6 +325,9 @@ function loadTakeSettings(take) {
     store(RATE_KEY, rate);
     if (playerRefs?.rateSelect) playerRefs.rateSelect.value = String(rate);
   }
+  script = saved.text || "";
+  scriptRate = nextRate || 1;
+  store(SCRIPT_KEY, script);
   scriptEmotion = saved.emotion || "auto";
   if (saved.engine && saved.voice) {
     loadedVoice = {
@@ -439,6 +442,18 @@ const setup = createVoiceSetup({
 });
 
 const takesPanel = createTakesPanel({
+  onContinue(take) {
+    if (generationQueue.length >= queueLimit) return setNotice("Queue full. Remove a waiting request first.", "bad");
+    if (generationQueue.some(entry => entry.resume_take === take.id) || [...activeJobs.values()].some(job => job.resume === take.id))
+      return setNotice("This continuation is already queued or running.");
+    const entry = { resume_take: take.id, task: newVoiceTask(), label: take.label };
+    generationQueue.push(entry);
+    createTab = "voiceover";
+    navigate("create");
+    paintQueue();
+    if (activeJobs.size < concurrency) void runNextVoiceover(entry);
+    else setNotice("Continuation added to the queue.");
+  },
   onLoadSettings: loadTakeSettings,
   onPlayTake: playTake,
   onSaved: (record) => {
@@ -496,14 +511,8 @@ function header() {
     ]),
     el("div", { class: "vg-header-actions" }, [
       el("button", {
-        class: "vg-secondary vg-takes-toggle", type: "button", text: "Takes",
-        "aria-controls": "vg-takes",
-        on: {
-          click: () => {
-            const open = document.body.classList.toggle("vg-takes-open");
-            document.querySelector(".vg-takes")?.classList.toggle("is-open", open);
-          },
-        },
+        class: "vg-secondary", type: "button", text: "Audio library",
+        on: { click: () => navigate("recordings") },
       }),
       clone,
     ]),
@@ -981,39 +990,67 @@ function parseSeconds(value, fallback = 1) {
   return Number.isFinite(number) ? number : fallback;
 }
 
-function stopVoiceover() {
-  if (!scriptTask) return;
-  const task = scriptTask;
-  void cancelVoiceTask(task).catch(() => {});
-  try { scriptAbort?.abort(); } catch (_) { /* already finished */ }
-  scriptStage = "Stopping…";
-  scriptState = "stopping";
-  paintVoiceover();
+function fillSlots() {
+  while (runQueue && generationQueue.length && activeJobs.size < concurrency) {
+    void runNextVoiceover();
+  }
+}
+
+function paintQueue() {
+  const list = document.querySelector("[data-vo-queue]");
+  if (!list) return;
+  list.replaceChildren(...generationQueue.map((entry, index) =>
+    el("div", { class: "vg-queue-row" }, [
+      el("span", { text: `${index + 1}. ${entry.label}` }),
+      el("button", {
+        type: "button", class: "vg-take-action", text: "Start",
+        disabled: activeJobs.size >= concurrency,
+        on: { click: () => void runNextVoiceover(entry) },
+      }),
+      el("button", {
+        type: "button", class: "vg-take-action", text: "Remove",
+        on: { click: () => {
+          const position = generationQueue.indexOf(entry);
+          if (position < 0) return;
+          generationQueue.splice(position, 1);
+          paintQueue();
+          paintVoiceover();
+        } },
+      }),
+    ])
+  ));
+  for (const [task, job] of activeJobs) {
+    list.prepend(el("div", { class: "vg-queue-row" }, [
+      el("span", { text: `${job.title} · ${job.stage}` }),
+      el("button", { class: "vg-take-action", type: "button", text: job.stopping ? "Stopping…" : "Stop",
+        disabled: job.stopping, on: { click: async () => {
+          runQueue = false;
+          job.stopping = true;
+          paintQueue();
+          try { await cancelVoiceTask(task); }
+          catch (error) { job.stopping = false; setNotice(error.message, "bad"); paintQueue(); }
+        } },
+      }),
+    ]));
+  }
+  if (!activeJobs.size && !generationQueue.length) list.append(el("span", {class: "hint", text: "Queue empty"}));
+  const batch = document.querySelector("[data-vo-batch]");
+  batch.disabled = !runQueue && !generationQueue.length;
+  batch.textContent = runQueue ? "Pause after current" : "Run queue";
 }
 
 function paintVoiceover() {
   const make = document.querySelector("[data-vo-make]");
-  const stop = document.querySelector("[data-vo-stop]");
   const status = document.querySelector("[data-vo-status]");
   const result = document.querySelector("[data-vo-result]");
   const error = document.querySelector("[data-vo-error]");
-  const running = scriptState === "running" || scriptState === "stopping";
   if (make) {
-    make.disabled = running || !script.trim() || !scriptVoice;
-    make.textContent = running
-      ? `Making voiceover… ${Math.max(0, Math.round(scriptSeconds))}s`
-      : "Make voiceover";
+    make.disabled = !script.trim() || Array.from(script).length > 5000 || !scriptVoice || generationQueue.length >= queueLimit;
+    make.textContent = "Add to queue";
   }
-  if (stop) {
-    stop.hidden = !running;
-    stop.disabled = scriptState === "stopping";
-    stop.textContent = scriptState === "stopping" ? "Stopping…" : "Stop";
-  }
-  if (status) {
-    status.textContent = running
-      ? `${scriptStage || "Working"} · ${Math.max(0, Math.round(scriptSeconds))}s`
-      : "";
-  }
+  if (status) status.textContent = `${activeJobs.size} running · ${generationQueue.length} of ${queueLimit} waiting`;
+  const log = document.querySelector("[data-vo-log]");
+  if (log) log.textContent = generationLog.join("\n");
   if (error) {
     error.hidden = !scriptError;
     error.textContent = scriptError;
@@ -1083,54 +1120,60 @@ async function makeVoiceover() {
     ? (catalog?.clones || []).find((row) => row.voice_id === job.clone)?.keep
     : null;
   const language = kept?.language || job.language || "";
-  const controller = new AbortController();
-  const task = newVoiceTask();
-  scriptAbort = controller;
-  scriptTask = task;
-  scriptState = "running";
-  scriptStage = "Preparing the lines";
-  scriptSeconds = 0;
-  scriptResult = null;
-  scriptError = "";
+  if (Array.from(script).length > 5000 || generationQueue.length >= queueLimit) return;
+  const model = catalog?.engines?.find((row) => row.id === job.engine)?.model || job.engine;
+  const voiceName = voiceChoices().find((row) => row.value === scriptVoice)?.job.label || job.label || job.voice;
+  const entry = {
+    voice_name: voiceName, engine: job.engine, voice: job.voice, clone: job.clone, language,
+    text: script, rate: scriptRate, emotion: scriptEmotion === "auto" ? "" : scriptEmotion,
+    label: `${model} · ${voiceName}`, task: newVoiceTask(), selfcheck: true,
+  };
+  generationQueue.push(entry);
+  fillSlots();
+  paintQueue();
   paintVoiceover();
-  window.clearInterval(scriptTimer);
-  scriptTimer = window.setInterval(() => {
-    scriptSeconds += 1;
-    paintVoiceover();
-  }, 1000);
+}
+
+async function runNextVoiceover(entry = generationQueue[0]) {
+  const position = generationQueue.indexOf(entry);
+  if (activeJobs.size >= concurrency || position < 0) return;
+  generationQueue.splice(position, 1);
+  const title = `${entry.label} · ${new Date().toLocaleString()}`;
+  function log(stage) {
+    generationLog.unshift(`${title} · ${stage}`);
+    generationLog.length = Math.min(generationLog.length, 60);
+  }
+  log("Started");
+  const task = entry.task;
+  const job = { title, stage: "Preparing the lines", resume: entry.resume_take, stopping: false };
+  activeJobs.set(task, job);
+  let scriptPoll;
+  scriptError = "";
+  paintQueue();
+  paintVoiceover();
   void (async function poll() {
-    if (scriptTask !== task) return;
+    if (!activeJobs.has(task)) return;
     try {
       const state = await request(`/api/voices/tasks/${encodeURIComponent(task)}`);
-      if (scriptTask !== task) return;
-      if (state?.stage) scriptStage = state.stage;
-      if (Number(state?.elapsed) > scriptSeconds) scriptSeconds = Number(state.elapsed);
+      if (!activeJobs.has(task)) return;
+      if (state?.stage && job.stage !== state.stage) {
+        job.stage = state.stage;
+        log(job.stage);
+        paintQueue();
+      }
       paintVoiceover();
     } catch (_) {
       /* progress is decoration; the request itself reports the outcome */
     }
-    if (scriptTask === task) scriptPoll = window.setTimeout(poll, 1200);
+    if (activeJobs.has(task)) scriptPoll = window.setTimeout(poll, 1200);
   })();
   try {
     const take = await request("/api/voices/voiceovers", {
       method: "POST",
-      signal: controller.signal,
-      body: {
-        engine: job.engine,
-        voice: job.voice,
-        clone: job.clone,
-        text: script,
-        rate: scriptRate,
-        language,
-        emotion: scriptEmotion === "auto" ? "" : scriptEmotion,
-        label: script.trim().slice(0, 48),
-        task,
-        selfcheck: true,
-      },
+      body: entry,
     });
-    scriptState = "idle";
     scriptResult = take;
-    scriptStage = "";
+    log(take.partial ? take.error || "Partial take saved" : "Saved to Takes");
     if (take.partial) {
       scriptError = take.error || `Line ${take.failed_line} could not be spoken. The lines before it are saved.`;
       setNotice(
@@ -1143,18 +1186,19 @@ async function makeVoiceover() {
     }
     await takesPanel.refresh();
   } catch (cause) {
-    scriptState = "idle";
-    if (controller.signal.aborted) {
+    log(cause?.message || "Generation failed");
+    if (cause?.status === 409 && /cancel/i.test(cause?.message || "")) {
       setNotice("Stopped the voiceover. Nothing was kept.", "");
     } else {
       scriptError = cause?.message || "Could not make the voiceover. Check the voice and the key in Setup, then try again.";
     }
   } finally {
-    window.clearInterval(scriptTimer);
     window.clearTimeout(scriptPoll);
-    if (scriptTask === task) scriptTask = "";
-    scriptAbort = null;
+    activeJobs.delete(task);
     paintVoiceover();
+    if (!generationQueue.length && !activeJobs.size) runQueue = false;
+    paintQueue();
+    fillSlots();
   }
 }
 
@@ -1182,7 +1226,6 @@ function buildVoiceover() {
   const voice = el("select", { class: "vg-select", "aria-label": "Voice for the voiceover" }, choices.map(
     (row) => el("option", { value: row.value, text: row.label, selected: row.value === scriptVoice }),
   ));
-  voice.disabled = scriptState === "running" || scriptState === "stopping";
   voice.addEventListener("change", () => {
     scriptVoice = voice.value;
     store(VOICE_KEY, scriptVoice);
@@ -1192,7 +1235,6 @@ function buildVoiceover() {
   const speed = el("select", { class: "vg-rate-select", "aria-label": "Voiceover rate" }, RATES.map(
     (value) => el("option", { value: String(value), text: `${value.toFixed(2)}×`, selected: value === scriptRate }),
   ));
-  speed.disabled = scriptState === "running" || scriptState === "stopping";
   speed.addEventListener("change", () => { scriptRate = Number(speed.value) || 1; });
 
   const emotion = el("select", { class: "vg-emotion-select", "aria-label": "Emotion" });
@@ -1204,23 +1246,21 @@ function buildVoiceover() {
     emotion.replaceChildren(...rows.map((row) => el("option", {
       value: row.id, text: row.label, selected: row.id === scriptEmotion,
     })));
-    const running = scriptState === "running" || scriptState === "stopping";
-    emotion.disabled = running || rows.length <= 1;
+    emotion.disabled = rows.length <= 1;
     emotionNote.textContent = emotionHint(job?.engine);
   }
   emotion.addEventListener("change", () => { scriptEmotion = emotion.value; });
 
   const area = el("textarea", {
     class: "vg-script", rows: 8, value: script,
-    placeholder: "Paste or type the script. There is no length limit: each sentence is spoken as its own line, so one bad line can be fixed without redoing the rest.",
+    placeholder: "Enter up to 5,000 characters per request.",
     "aria-label": "Voiceover script",
   });
-  area.disabled = scriptState === "running" || scriptState === "stopping";
-  const count = el("span", { class: "vg-script-count", text: `${script.length} characters` });
+  const count = el("span", { class: "vg-script-count", text: `${Array.from(script).length} / 5,000 characters` });
   area.addEventListener("input", () => {
     script = area.value;
     store(SCRIPT_KEY, script);
-    count.textContent = `${script.length} characters`;
+    count.textContent = `${Array.from(script).length} / 5,000 characters`;
     paintVoiceover();
   });
   const keepNote = el("div", { class: "vg-vo-keep" });
@@ -1243,7 +1283,7 @@ function buildVoiceover() {
       script = keep.text;
       area.value = script;
       store(SCRIPT_KEY, script);
-      count.textContent = `${script.length} characters`;
+      count.textContent = `${Array.from(script).length} / 5,000 characters`;
     }
     setNotice(`Using the settings kept on “${item.name || "this voice"}”.`, "ok");
     paintVoiceover();
@@ -1270,14 +1310,9 @@ function buildVoiceover() {
   }
 
   const make = el("button", {
-    class: "vg-primary", type: "button", text: "Make voiceover", "data-vo-make": "",
+    class: "vg-primary", type: "button", text: "Add to queue", "data-vo-make": "",
     on: { click: () => { void makeVoiceover(); } },
   });
-  const stop = el("button", {
-    class: "vg-secondary", type: "button", text: "Stop", "data-vo-stop": "",
-    on: { click: stopVoiceover },
-  });
-  stop.hidden = true;
   const status = el("p", { class: "vg-vo-status", role: "status", "data-vo-status": "" });
   const error = el("p", { class: "vg-vo-error", role: "alert", "data-vo-error": "" });
   error.hidden = true;
@@ -1293,7 +1328,7 @@ function buildVoiceover() {
     el("div", { class: "vg-vo-head" }, [
       el("div", {}, [
         el("h2", { text: "Make a voiceover" }),
-        el("p", { class: "hint", text: "The script is split into sentences and spoken one line at a time. Nothing is sent twice: a repeated line comes from this Mac's cache." }),
+        el("p", { class: "hint", text: "Cloud voices generate the full script in one speech request (up to 5,000 characters)." }),
       ]),
     ]),
     el("label", { class: "vg-field" }, [
@@ -1302,18 +1337,39 @@ function buildVoiceover() {
     el("div", { class: "vg-vo-controls" }, [
       el("label", { class: "vg-field" }, [el("span", { text: "Voice" }), voice]),
       el("label", { class: "vg-field" }, [el("span", { text: "Rate" }), speed]),
-      el("label", { class: "vg-field" }, [el("span", { text: "Emotion" }), emotion]),
+      el("label", { class: "vg-field" }, [el("span", { text: "Default expression" }), emotion]),
       make,
-      stop,
     ]),
     emotionNote,
     keepNote,
+    el("strong", { text: "Generation queue" }),
+    el("label", { class: "vg-field" }, [
+      el("span", { text: "Concurrent generations" }),
+      el("select", { class: "vg-select", on: { change: event => {
+        concurrency = Number(event.target.value);
+        store("voice.concurrency", concurrency);
+        paintQueue();
+        fillSlots();
+      } } }, [1, 2, 3, 4, 5].map(n => el("option", { value: String(n), text: String(n), selected: n === concurrency }))),
+    ]),
+    el("p", { class: "hint", text: "Keep this tab open. Up to 50 requests can wait." }),
+    el("button", {
+      type: "button", class: "vg-secondary", "data-vo-batch": "",
+      on: { click: () => {
+        runQueue = !runQueue;
+        paintQueue();
+        fillSlots();
+      } },
+    }),
+    el("div", { "data-vo-queue": "" }),
+    el("details", {}, [el("summary", { text: "Generation log" }), el("div", { "data-vo-log": "", class: "vg-generation-log" })]),
     status,
     error,
     result,
   );
   window.setTimeout(() => {
     paintEmotion();
+    paintQueue();
     paintVoiceover();
     paintKeep(false);
   }, 0);
@@ -1438,7 +1494,17 @@ function buildSettings() {
 function renderView() {
   if (!mainEl) return;
   compareLineEl = null;
+  const shellNode = mainEl.parentElement;
+  shellNode.classList.toggle("vg-full-library", view === "recordings");
+  if (view !== "recordings" && takesPanel.node.parentNode === mainEl) {
+    mainEl.after(takesPanel.node);
+  }
   mainEl.replaceChildren();
+  if (view === "recordings") {
+    mainEl.append(takesPanel.node);
+    updateNav();
+    return;
+  }
   if (loading && !catalog) {
     mainEl.append(el("div", { class: "vg-view" }, [el("p", { class: "hint", text: "Reading this Mac…" })]));
     return;

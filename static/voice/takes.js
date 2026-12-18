@@ -49,6 +49,9 @@ export function saveTakeAsVoice(takeId, name) {
 }
 
 export function takeFilename(take) {
+  if (take?.kind === "voiceover" && take.label) {
+    return take.label.replace(/[\/:*?"<>|\\]/g, "-") + ".wav";
+  }
   const base = String(take?.label || "voice-take")
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
@@ -126,6 +129,9 @@ function seconds(value) {
 
 export function takeMeta(take) {
   const parts = [relativeTime(take?.created)];
+  const saved = take?.settings || {};
+  parts.push(saved.engine, take?.model || "Model unrecorded", take?.voice_name || saved.voice, saved.language);
+  if (take?.clone_voice && take.clone_voice !== take.voice_name) parts.push(take.clone_voice);
   if (take?.cached) parts.push("from cache");
   const rate = Number(take?.settings?.rate);
   if (Number.isFinite(rate) && Math.abs(rate - 1) > 0.001) parts.push(`${rate.toFixed(2)}×`);
@@ -163,6 +169,7 @@ export function driftLines(take) {
  *           onKeepTake?: (take: any) => Promise<any> }} options
  */
 export function createTakesPanel({
+  onContinue,
   onLoadSettings = () => {},
   onPlayTake = () => {},
   onSaved = () => {},
@@ -173,6 +180,22 @@ export function createTakesPanel({
 } = {}) {
   const node = el("aside", { class: "vg-takes", id: "vg-takes", "data-panel": "takes", "aria-label": "Takes" });
   let takes = [];
+  let query = "";
+  let playlist = [];
+  try {
+    const saved = JSON.parse(localStorage.getItem("voice.playlist") || "[]");
+    if (Array.isArray(saved)) playlist = saved.filter(id => typeof id === "string");
+  } catch (_) {}
+  function togglePlaylist(id) {
+    playlist = playlist.includes(id) ? playlist.filter(item => item !== id) : [...playlist, id];
+    try { localStorage.setItem("voice.playlist", JSON.stringify(playlist)); } catch (_) {}
+    render();
+  }
+  function playSequence(ids) {
+    const next = ids.findIndex(id => playlist.includes(id) && takes.some(take => take.id === id));
+    if (next < 0) return;
+    onPlayTake(takes.find(take => take.id === ids[next]), () => playSequence(ids.slice(next + 1)));
+  }
   let plan = null;
   let filter = "all";
   let error = "";
@@ -380,9 +403,13 @@ export function createTakesPanel({
       },
     });
     const actions = [play, download, load, save];
+    if (take.partial && onContinue) actions.unshift(el("button", {
+      class: "vg-take-action", type: "button", text: "Continue generation",
+      on: { click: () => onContinue(take) },
+    }));
     if (onKeepTake && take.clone_voice) {
       actions.push(el("button", {
-        class: "vg-take-action", type: "button", text: "Keep take",
+        class: "vg-take-action", type: "button", text: "Pin voice settings",
         title: "Pin this take's settings on its voice",
         on: { click: () => { void keep(take); } },
       }));
@@ -394,7 +421,11 @@ export function createTakesPanel({
         on: { click: () => onLockVoice(take.clone_voice) },
       }));
     }
-    actions.push(del);
+    actions.push(el("button", {
+      class: "vg-take-action", type: "button",
+      text: playlist.includes(take.id) ? "Remove from playlist" : "Add to playlist",
+      on: { click: () => togglePlaylist(take.id) },
+    }), del);
 
     const tagNotes = [...new Set(
       (take.chunks || []).flatMap((chunk) => chunk.tag_notes || []),
@@ -442,7 +473,7 @@ export function createTakesPanel({
   function render() {
     const head = el("div", { class: "vg-takes-head" }, [
       el("div", {}, [
-        el("h2", { text: "Takes" }),
+        el("h2", { text: "Audio library" }),
         el("span", { class: "vg-takes-count", text: `${takes.length}` }),
       ]),
       el("div", { class: "vg-take-filter" }, [
@@ -452,24 +483,46 @@ export function createTakesPanel({
           on: { click: () => { filter = "all"; render(); } },
         }),
         el("button", {
+          type: "button", text: "Voiceovers", class: filter === "voiceover" ? "is-on" : "",
+          "aria-pressed": filter === "voiceover" ? "true" : "false",
+          on: { click: () => { filter = "voiceover"; render(); } },
+        }),
+        el("button", {
           type: "button", text: "Starred", class: filter === "starred" ? "is-on" : "",
           "aria-pressed": filter === "starred" ? "true" : "false",
           on: { click: () => { filter = "starred"; render(); } },
         }),
       ]),
     ]);
-    const children = [head];
+    const search = el("input", { type: "search", placeholder: "Search model, voice or date", value: query, "aria-label": "Search takes" });
+    search.oninput = () => {
+      query = search.value;
+      render();
+      node.querySelector("input[type=search]").focus();
+    };
+    const children = [head, search, el("button", {
+      class: "vg-take-action", type: "button", text: filter === "playlist" ? "Show all takes" : "View playlist",
+      on: { click: () => { filter = filter === "playlist" ? "all" : "playlist"; render(); } },
+    })];
+    if (filter === "playlist") children.push(el("button", {
+      class: "vg-take-action", type: "button", text: "Play playlist",
+      disabled: !takes.some(take => playlist.includes(take.id)),
+      on: { click: () => playSequence([...playlist]) },
+    }));
     if (error) children.push(el("p", { class: "vg-take-error", role: "alert", text: error }));
     const warning = cleanupCard();
     if (warning) children.push(warning);
     if (!loaded) {
       children.push(el("p", { class: "vg-takes-empty", text: "Reading takes…" }));
     } else {
-      const shown = filter === "starred" ? takes.filter((take) => take.starred) : takes;
+      const selected = filter === "playlist" ? playlist.map(id => takes.find(take => take.id === id)).filter(Boolean)
+        : filter === "starred" ? takes.filter((take) => take.starred)
+        : filter === "voiceover" ? takes.filter((take) => take.kind === "voiceover") : takes;
+      const shown = selected.filter(take => [take.label, take.model, take.voice_name, take.settings?.voice].join(" ").toLowerCase().includes(query.trim().toLowerCase()));
       if (!shown.length) {
         children.push(el("p", {
           class: "vg-takes-empty",
-          text: filter === "starred"
+          text: query ? "No matching takes." : filter === "playlist" ? "Add takes to build your playlist." : filter === "starred"
             ? "No starred takes yet. Star one to keep it through cleanup."
             : "Nothing yet. Play a voice or make a voiceover and it lands here.",
         }));

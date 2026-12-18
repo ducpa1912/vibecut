@@ -29,17 +29,18 @@ from typing import Callable, Sequence
 
 import settings_store
 import voice_audio
+import voice_clone
 import voice_tags
 
 CLEANUP_DAYS = 30
-MAX_LISTED = 200
 MAX_CHUNK_CHARS = 220
 SELF_CHECK_THRESHOLD = 0.60
 STORE_VERSION = 1
 CANCELLED = "Cancelled. No voiceover was made."
 _TAKE_ID = re.compile(r"^take_[a-f0-9]{24}$")
 _LOCK = threading.RLock()
-_VOICEOVER = threading.Lock()
+_VOICEOVER = threading.BoundedSemaphore(5)
+_LINE_LOCKS = [threading.Lock() for _ in range(128)]
 #: What a running voiceover is doing, for the honest seconds counter. Keyed by
 #: the client's task id; small and in memory because it is only read while the
 #: request is still open.
@@ -146,6 +147,17 @@ def _clean_row(row: dict) -> dict | None:
     if isinstance(created, bool) or not isinstance(created, (int, float)):
         return None
     settings = row.get("settings") if isinstance(row.get("settings"), dict) else {}
+    if row.get("kind") == "voiceover" and not row.get("started"):
+        voice_name = row.get("voice_name")
+        if not voice_name and row.get("clone_voice"):
+            clone = voice_clone.get_clone(row["clone_voice"]) or {}
+            voice_name = clone.get("name")
+        voice_name = voice_name or settings.get("voice") or "Default voice"
+        row = dict(row, voice_name=voice_name, label=row.get("label") or generation_title(
+            row.get("model") or settings.get("engine") or "Unknown model",
+            voice_name,
+            created, legacy=True,
+        ))
     return {
         **row,
         "id": take_id,
@@ -165,10 +177,26 @@ def _clean_row(row: dict) -> dict | None:
 
 
 def list_takes() -> list[dict]:
-    """Starred first, then newest; capped so the panel stays quick."""
-    rows = [row for row in (_clean_row(item) for item in _read()) if row]
+    """All saved takes, starred first and then newest."""
+    with _LOCK:
+        records = _read()
+        rows = []
+        renamed = False
+        for record in records:
+            row = _clean_row(record)
+            if row is None:
+                continue
+            rows.append(row)
+            if record.get("voice_name") != row.get("voice_name"):
+                record["voice_name"] = row["voice_name"]
+                renamed = True
+            if record.get("label") != row.get("label"):
+                record["label"] = row["label"]
+                renamed = True
+        if renamed:
+            _write(records)
     rows.sort(key=lambda row: (bool(row.get("starred")), float(row.get("created") or 0.0)), reverse=True)
-    return rows[:MAX_LISTED]
+    return rows
 
 
 def get_take(take_id: str) -> dict | None:
@@ -572,14 +600,34 @@ def _self_check(
     }
 
 
+def generation_model(engine: str) -> str:
+    import tts
+
+    model = tts.DEFAULT_MODELS.get(engine, "")
+    if engine in tts.OPENROUTER_ENGINES:
+        model = next((route["model"] for route in tts.audio._workflow_routes("tts")
+                      if route.get("provider") == "openrouter"
+                      and tts.openrouter_engine(str(route.get("model") or "")) == engine), model)
+    elif engine == "minimax":
+        model = (settings_store.load_settings().get("minimax") or {}).get("tts_model") or model
+    return model or engine
+
+
+def generation_title(model: str, voice: str, timestamp: float, *, legacy: bool = False) -> str:
+    stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(timestamp))
+    return f"{model} · {voice} · {'saved ' if legacy else ''}{stamp}"
+
+
 def create_voiceover(
     *,
     text: str,
+    previous: dict | None = None,
     engine: str,
     voice: str,
     rate: float = 1.0,
     language: str = "",
     label: str = "",
+    voice_name: str = "",
     clone: str = "",
     emotion: str = "",
     selfcheck: bool = True,
@@ -588,28 +636,52 @@ def create_voiceover(
 ) -> dict:
     """Speak a script in lines, join them, and keep the take.
 
-    One voiceover runs at a time. A second request is refused with a sentence
-    it can act on, not a queue position it cannot see.
+    At most five requests can occupy generation slots in this server.
     """
     import tts  # noqa: PLC0415 - tts reads settings at call time
 
     script = str(text or "").strip()
     if not script:
         raise TakeError("Type the script first, then make the voiceover.")
-    # There is no script cap: the script is split into sentence-sized
-    # requests, so a long script never becomes one huge request.
-    chunks_text = split_script(script)
+    if len(text) > 5000:
+        raise TakeError("Use at most 5,000 characters per generation request.")
+    model = (previous or {}).get("model") or generation_model(engine)
+    model_args = {"model": model} if engine in tts.OPENROUTER_ENGINES or engine in {"minimax", "elevenlabs"} else {}
+    clone_record = voice_clone.get_clone(clone) if clone else None
+    inline_plan = not previous or previous.get("inline_delivery") is True
+    spans = [(script, emotion)]
+    if engine == "minimax" and inline_plan:
+        spans = voice_tags.minimax_spans(script, emotion)
+    if engine in tts.LOCAL_ENGINES:
+        planned = [(line, delivery) for span, delivery in spans for line in split_script(span)]
+    elif previous:
+        # Locate the saved prefix using the planner that originally made the take.
+        legacy = [(line, delivery) for span, delivery in spans for line in split_script(span)]
+        count = len(previous.get("chunks") or [])
+        remaining = legacy[count:]
+        if engine == "minimax" and len({delivery for _, delivery in remaining}) > 1:
+            raise TakeError("This partial uses multiple MiniMax emotions. A single request supports one emotion.")
+        planned = legacy[:count]
+        if remaining:
+            planned.append((" ".join(line for line, _ in remaining), remaining[0][1]))
+    else:
+        planned = [(span.strip(), delivery) for span, delivery in spans if span.strip()]
+        if len(planned) > 1:
+            raise TakeError("MiniMax supports one emotion per request. Choose one expression or use HeyGen for inline changes.")
+    if engine in tts.OPENROUTER_ENGINES:
+        model_args["attempts"] = 1
+    chunks_text = [line for line, _ in planned]
     if not chunks_text:
         raise TakeError("Type the script first, then make the voiceover.")
     if not _VOICEOVER.acquire(blocking=False):
         raise TakeError(
-            "A voiceover is already being made. Wait for it to finish or stop it, then start another.",
+            "Five voiceovers are already being made. Wait for a slot, then start another.",
             409,
         )
+    started = _now()
+    display_voice = (clone_record or {}).get("name") or voice_name or voice or tts.default_voice(engine) or "Default voice"
     work = settings_store.DATA / "cache" / "voiceover" / uuid.uuid4().hex
-    work.mkdir(parents=True, exist_ok=True)
     cache = settings_store.DATA / "cache" / "voice"
-    cache.mkdir(parents=True, exist_ok=True)
 
     def finish(
         parts: list[Path], chunks: list[dict], *, partial: bool = False,
@@ -646,7 +718,11 @@ def create_voiceover(
         record = {
             "id": take_id,
             "kind": "voiceover",
-            "label": " ".join(str(label or "Voiceover").split())[:120],
+            "inline_delivery": inline_plan,
+            "model": model,
+            "voice_name": display_voice,
+            "started": started,
+            "label": generation_title(model, display_voice, started),
             "created": _now(),
             "starred": False,
             "clone_voice": str(clone or ""),
@@ -675,32 +751,46 @@ def create_voiceover(
         return _remember(record)
 
     try:
+        work.mkdir(parents=True, exist_ok=True)
+        cache.mkdir(parents=True, exist_ok=True)
         parts: list[Path] = []
         chunks: list[dict] = []
-        played = 0.0
-        for index, line in enumerate(chunks_text, start=1):
+        if previous:
+            chunks = list(previous.get("chunks") or [])
+            if not chunks or [chunk.get("text") for chunk in chunks] != chunks_text[:len(chunks)] or len(chunks) >= len(chunks_text):
+                raise TakeError("The saved lines no longer match this script.", 409)
+            prefix = work / "saved-lines.wav"
+            shutil.copyfile(audio_path(previous["id"]), prefix)
+            parts.append(prefix)
+        played = float(chunks[-1]["end"]) if chunks else 0.0
+        first = len(chunks)
+        for index, line in enumerate(chunks_text[first:], start=first + 1):
             _stop(cancel_event)
             if progress is not None:
                 progress((index - 1) / len(chunks_text), f"Speaking line {index} of {len(chunks_text)}")
-            prepared = voice_tags.prepare(line, engine, emotion)
+            prepared = voice_tags.prepare(line, engine, planned[index - 1][1])
             spoken = prepared["text"]
             spoken_emotion = prepared["emotion"]
             before = tts.line_cache_path(
-                cache, engine, "", voice, spoken, rate, language, suffix=".wav",
+                cache, engine, model_args.get("model", ""), voice, spoken, rate, language, suffix=".wav",
                 emotion=spoken_emotion,
             )
             cached = before.is_file() and before.stat().st_size > 512
             try:
-                path = Path(_speak(
-                    lambda line=spoken, em=spoken_emotion: tts.voice_sample(
-                        engine, voice, line, cache, rate=rate, language=language,
-                        emotion=em,
-                    ),
-                    cancel_event,
-                ))
+                def speak_line():
+                    with _LINE_LOCKS[hash(before) % len(_LINE_LOCKS)]:
+                        _stop(cancel_event)
+                        return tts.voice_sample(
+                            engine, voice, spoken, cache, rate=rate, language=language,
+                            emotion=spoken_emotion, **model_args,
+                        )
+
+                path = Path(_speak(speak_line, cancel_event))
             except TakeError:
                 raise
             except Exception as exc:  # noqa: BLE001 - keep the finished lines
+                if previous and len(chunks) == first:
+                    raise TakeError(f"Line {index} failed again: {exc}. Your partial take is still saved.") from exc
                 if parts:
                     message = (
                         f"Could not speak line {index} of {len(chunks_text)}: {exc}. "
@@ -708,7 +798,7 @@ def create_voiceover(
                     )
                     try:
                         if progress is not None:
-                            progress(1.0, f"Saved {len(parts)} lines; line {index} failed")
+                            progress(1.0, f"Saved {len(chunks)} lines; line {index} failed")
                         return finish(
                             parts, chunks, partial=True, failed_line=index,
                             error=message,

@@ -1,84 +1,46 @@
-# Voice tags and emotional delivery (2026-11-23)
+# Viết chỉ dẫn giọng đọc trong Voice Room
 
-The script is written once. Before speech is sent, Voice Room prepares it for
-the selected engine. The rule is **never send one engine's tags to another
-engine**.
+Chọn **Create → Voiceover → Default expression → Automatic** nếu muốn model tự đọc những đoạn không có chỉ dẫn. Bạn có thể để toàn bộ kịch bản là lời thoại. Khi cần đổi cách đọc, đặt tag ngay trước từ bắt đầu đổi giọng. Mỗi mục trong hàng đợi giữ lựa chọn tại thời điểm thêm. **Continue generation** dùng lại thiết lập của bản đang làm dở.
 
-## HeyGen Voice Turbo (through OpenRouter)
-
-OpenRouter sends `input` to HeyGen unchanged, so HeyGen audio tags belong in
-the text itself.
-
-- A tag is an English phrase in square brackets: `[sad]`, `[whispers]`,
-  `[laughs]`, `[clears throat]`, `[pause]`.
-- Tags are lowercase. `[SAD]` is normalised to `[sad]` here.
-- An emotion/delivery tag changes the text after it for about 233 characters
-  (about 17 seconds), or until the next tag. A sound tag plays once.
-- `slightly` and `extremely` are the supported intensity words:
-  `[slightly sad]`, `[extremely angry]`. `[very sad]` is not a tag.
-- Do not use closing tags (`[/sad]`) or two tags side by side.
-- Public and instant/cloned voices perform tags. Professional HeyGen voices do
-  not, but this app only uses public voices and clones.
-- OpenRouter's `instructions` field has no effect on HeyGen; tags are the only
-  delivery control.
-- Sources:
-  - <https://developers.heygen.com/docs/voices/heygen-voice-audio-tags>
-  - <https://openrouter.ai/docs/guides/overview/multimodal/tts>
-
-## MiniMax Speech 2.8 Turbo (direct API)
-
-MiniMax has **no inline emotion tags**. One `voice_setting.emotion` applies to
-the request, so each voiceover sentence is one request and gets its own emotion.
-
-- `emotion`: `happy`, `sad`, `angry`, `fearful`, `disgusted`, `surprised`,
-  `calm`, `fluent`.
-- Speech 2.8 **does not support `whisper`**. A `[whispers]` or
-  `[softly]` direction becomes `calm`, with a note.
-- Interjections are in parentheses: `(laughs)`, `(chuckle)`, `(coughs)`,
-  `(clear-throat)`, `(groans)`, `(breath)`, `(pant)`, `(inhale)`, `(exhale)`,
-  `(gasps)`, `(sniffs)`, `(sighs)`, `(snorts)`, `(burps)`, `(lip-smacking)`,
-  `(humming)`, `(hissing)`, `(emm)`, `(sneezes)`.
-- Pauses are `<#x#>`, where `x` is seconds from 0.01 to 99.99.
-- Sources:
-  - <https://platform.minimax.io/docs/api-reference/speech-t2a-http>
-  - <https://developers.cloudflare.com/ai/models/minimax/speech-2.8-turbo/>
-
-## What the adapter does
-
-`voice_tags.py` is the one place that knows both syntaxes.
-
-| Script | HeyGen | MiniMax |
+| Provider trong Voice Room | Automatic gửi gì khi không có tag? | Khi có chỉ dẫn trong lời thoại |
 |---|---|---|
-| `[sad]` | sent as `[sad]` | `emotion: sad`; tag removed |
-| `[slightly sad]` | sent unchanged | `emotion: sad` (no intensity) |
-| `[whispers]` | sent unchanged | `emotion: calm`, with a note |
-| `[laughs]` | sent unchanged | `(laughs)` |
-| `[pause]` | sent unchanged | `<#0.50#>` |
-| `[shouts]` | sent unchanged | removed, with a note |
-| `[Section 4]` or unknown | left for HeyGen | removed, with a note |
+| HeyGen Voice Turbo qua OpenRouter | Lời thoại trong trường `input`, không thêm tiền tố cảm xúc | Tag tiếng Anh nằm nguyên tại vị trí bạn viết. |
+| MiniMax Speech 2.8 | Văn bản và các thông số giọng, bỏ trường `voice_setting.emotion` | Một bài đọc dùng một yêu cầu và một cảm xúc. Dùng HeyGen nếu cần đổi cảm xúc giữa câu. |
+| ElevenLabs Multilingual v2 | Văn bản cùng thông số giọng như stability và similarity | Voice Room lọc chỉ dẫn trong ngoặc vuông trước khi gửi tới model này. |
 
-The voiceover panel also has an **Emotion** picker. It offers HeyGen's tags for
-a HeyGen voice and MiniMax's eight emotions for a MiniMax voice; local and
-ElevenLabs voices show no emotion control. A tag in the script wins over the
-picker for that sentence.
+## HeyGen Voice Turbo
 
-The re-transcription self-check compares the spoken words after tags and
-interjections are stripped, so `[sad]` is never counted as a missing word.
+Ví dụ: `Tôi đã kiểm tra rồi. [whispers] Nói nhỏ thôi. [scared] Có ai ngoài cửa. [gasps] Tay nắm vừa xoay.`
 
-## Long jobs and rate limits
+- **Cảm xúc và thái độ.** Dùng `[scared]` cho sợ hãi, `[warm]` cho ấm áp, `[suddenly serious]` để chuyển sang nghiêm túc giữa câu. Các tag thuộc nhóm Feelings hoặc Tone nhận mức độ như `[slightly sad]` và `[extremely happy]`.
+- **Cách phát âm và vai diễn.** Dùng `[whispers]` cho thì thầm, `[whispering urgently]` cho thì thầm gấp gáp hoặc `[like a news anchor]` cho phong cách đọc bản tin.
+- **Âm thanh một lần.** `[gasps]`, `[laughs]`, `[sighs]` thêm một phản ứng tại chỗ. Để diễn hai sắc thái liên tiếp, đặt lời thoại giữa hai tag.
+- **Phạm vi.** Viết tag bằng tiếng Anh, chữ thường, kể cả khi đọc tiếng Việt. Tag tác động lên lời phía sau trong cùng đoạn tổng hợp. Khi Voice Room chia kịch bản thành nhiều câu gửi riêng, lặp tag ở đầu câu sau nếu muốn duy trì. HeyGen ước tính khoảng 233 ký tự tiếng Anh cho một đoạn tác động.
+- **Loại voice.** HeyGen công bố hỗ trợ tag cho public voice và instant clone; professional voice không diễn các tag này.
 
-A voiceover is one sentence per request. Every finished line is cached under
-its voice, text, rate, language and emotion. If a later line fails, the lines
-before it are saved as a **partial take** in Takes; clicking **Load settings**
-restores the full script and the same voice/rate, and **Make voiceover** reuses
-the cached lines instead of sending them again.
+[Bảng tag đầy đủ và bản nghe của HeyGen](https://developers.heygen.com/docs/voices/heygen-voice-audio-tags) · [Route OpenRouter của Voice Room](https://openrouter.ai/heygen/heygen-voice-1-turbo:free)
 
-OpenRouter 429 and 5xx responses are retried three times with a short backoff,
-honouring `Retry-After` when present. A 401/403 is never retried.
+## MiniMax Speech 2.8 Turbo và HD
 
-## What is not done
+Ví dụ: `[scared] Tôi vừa kiểm tra rồi. (gasps) Nhưng ai vừa mở cửa?`
 
-- MiniMax voice cloning is not part of this lane; MiniMax is a stock voice
-  engine here. HeyGen is the cloning engine.
-- `fluent` has no HeyGen equivalent and is MiniMax-only.
-- Intensity is API-ready for HeyGen but not exposed as a separate UI control.
+Mỗi bài cloud dài tối đa 5.000 ký tự được gửi trong một yêu cầu TTS. MiniMax nhận một cảm xúc cho toàn bài; với Automatic và không có tag cảm xúc, ứng dụng bỏ trường emotion. Khi kịch bản yêu cầu nhiều sắc thái theo từng đoạn, Voice Room báo trước khi gửi. Âm thanh và khoảng nghỉ vẫn đặt được ngay trong câu.
+
+| Nhu cầu | Cú pháp |
+|---|---|
+| Cảm xúc gốc | `happy`, `sad`, `angry`, `fearful`, `disgusted`, `surprised`, `calm`, `fluent`. Trong Voiceover có thể viết `[fearful]` hoặc `[scared]`. |
+| Thì thầm | Model 2.8 không có whisper. Voice Room ánh xạ `[whispers]` sang `calm`; kết quả vẫn có thể là giọng nói bình thường. |
+| Cười, âm đệm | `(laughs)`, `(chuckle)`, `(groans)`, `(humming)`, `(emm)` |
+| Hơi thở | `(breath)`, `(pant)`, `(inhale)`, `(exhale)`, `(gasps)`, `(sighs)` |
+| Mũi, miệng, họng | `(coughs)`, `(clear-throat)`, `(sniffs)`, `(snorts)`, `(burps)`, `(lip-smacking)`, `(hissing)`, `(sneezes)` |
+| Khoảng nghỉ | Đặt `<#0.65#>` giữa hai đoạn có lời. API chấp nhận 0,01–99,99 giây và tối đa hai chữ số thập phân. |
+
+[Schema MiniMax T2A, gồm emotion, pause và interjection](https://platform.minimax.io/docs/api-reference/speech-t2a-http.md)
+
+## ElevenLabs
+
+**Trong Voice Room**, adapter hiện dùng Multilingual v2. Với Automatic, hãy viết lời thoại và dấu câu theo nhịp bạn muốn. Các tag như `[whispers]` hay `[scared]` bị loại khi chuẩn bị lời cho model này. Stability và similarity là các thông số giọng riêng. ElevenLabs cũng công bố cú pháp SSML cho khoảng nghỉ trên Multilingual v2, ví dụ `Chờ một chút.<break time="0.8s" /> Tôi nghe thấy rồi.`
+
+**Khi dùng Eleven v3, v4 hoặc v4 Turbo qua client hỗ trợ**, có thể đặt chỉ dẫn âm thanh trực tiếp trong script. Ví dụ: `Tôi nghe rồi. [whispers] Ở yên đây. [sighs] Hóa ra là tiếng gió.` Chọn tag ở đúng điểm đổi cách đọc. Với v3/v4, dùng tag như `[short pause]` hoặc dấu câu để điều khiển nhịp. Sắc thái thực tế phụ thuộc cả giọng đã chọn.
+
+[ElevenLabs Audio Tags](https://elevenlabs.io/docs/help-center/product/core-capabilities/text-to-speech/how-do-audio-tags-work-with-eleven-v3-and-v4) · [Khoảng nghỉ theo từng model](https://elevenlabs.io/docs/help-center/product/core-capabilities/text-to-speech/how-can-i-add-pauses)

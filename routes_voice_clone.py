@@ -13,8 +13,6 @@ flag.
 
 from __future__ import annotations
 
-import hashlib
-import io
 import json
 import re
 import shutil
@@ -23,7 +21,7 @@ import uuid
 import zipfile
 import zlib
 from datetime import datetime, timezone
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
@@ -34,6 +32,7 @@ import job_queue
 import voice_audio
 import voice_clone
 import voice_errors
+import voice_library
 import voice_persona
 import voice_readiness
 import voice_reference
@@ -64,12 +63,6 @@ MUSIC_RESIDUAL_DB = -24.0
 #: much of the file, which is twice what a clone sample keeps.
 UPLOAD_CLEAN_SECONDS = 2 * voice_clone.MAX_SAMPLE_SECONDS
 NO_SOUND = "This video has no sound track, so there is no voice to clone."
-#: A voice library backup holds only clone metadata and samples. The version
-#: lets a later import refuse a manifest it does not understand.
-LIBRARY_VERSION = 1
-LIBRARY_MANIFEST = "manifest.json"
-LIBRARY_MANIFEST_BYTES = 1024 * 1024
-LIBRARY_MAX_VOICES = 500
 CANDIDATE_CANCELS: dict[str, threading.Event] = {}
 CANDIDATE_STAGES: dict[str, str] = {}
 CANDIDATE_RESULTS: dict[str, dict] = {}
@@ -218,8 +211,10 @@ class ReferenceCloneBody(BaseModel):
 
 
 class VoiceoverBody(BaseModel):
+    resume_take: str = ""
     engine: str = "heygen"
     voice: str = ""
+    voice_name: str = ""
     text: str = ""
     rate: float = 1.0
     language: str = ""
@@ -246,6 +241,17 @@ def _guard(request: Request) -> None:
 
 def _fail(exc: voice_clone.CloneError) -> HTTPException:
     return HTTPException(exc.status_code, voice_errors.clean(str(exc)))
+
+
+def _write_upload(file: UploadFile, target: Path, too_large: str = voice_errors.TOO_LARGE) -> int:
+    size = 0
+    with target.open("wb") as handle:
+        while chunk := file.file.read(1024 * 1024):
+            size += len(chunk)
+            if size > voice_clone.MAX_UPLOAD_BYTES:
+                raise HTTPException(413, too_large)
+            handle.write(chunk)
+    return size
 
 
 def _work_dir() -> Path:
@@ -482,219 +488,13 @@ def list_clones() -> dict:
     }
 
 
-def _library_bad_manifest() -> HTTPException:
-    return HTTPException(400, voice_errors.BAD_MANIFEST)
-
-
-def _library_manifest(raw: bytes) -> list[dict]:
-    """The clone rows in a backup manifest, with every identity checked."""
-    try:
-        data = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise _library_bad_manifest() from exc
-    if not isinstance(data, dict):
-        raise _library_bad_manifest()
-    if str(data.get("version") or "") != str(LIBRARY_VERSION):
-        raise HTTPException(400, voice_errors.OLD_BACKUP)
-    voices = data.get("voices")
-    if not isinstance(voices, list) or len(voices) > LIBRARY_MAX_VOICES:
-        raise _library_bad_manifest()
-    rows: list[dict] = []
-    seen: set[str] = set()
-    for item in voices:
-        if not isinstance(item, dict):
-            raise _library_bad_manifest()
-        voice_id = str(item.get("voice_id") or "")
-        if not voice_clone.is_voice_id(voice_id) or voice_id in seen:
-            raise _library_bad_manifest()
-        source = item.get("source")
-        if source is not None and source not in voice_clone.SOURCES:
-            raise _library_bad_manifest()
-        created = item.get("created", 0)
-        seconds = item.get("sample_seconds", 0)
-        if isinstance(created, bool) or not isinstance(created, (int, float)):
-            raise _library_bad_manifest()
-        if isinstance(seconds, bool) or not isinstance(seconds, (int, float)):
-            raise _library_bad_manifest()
-        name = item.get("name")
-        language = item.get("language")
-        seen.add(voice_id)
-        rows.append({
-            "voice_id": voice_id,
-            "name": name if isinstance(name, str) else "",
-            "language": language if isinstance(language, str) else "",
-            "source": source or "me",
-            "created": float(created),
-            "sample_seconds": float(seconds),
-        })
-    return rows
-
-
-def _library_member(info: zipfile.ZipInfo) -> PurePosixPath:
-    """A member path that cannot escape the archive root."""
-    name = str(info.filename or "").replace("\\", "/")
-    path = PurePosixPath(name)
-    drive = bool(path.parts and re.match(r"^[A-Za-z]:", path.parts[0]))
-    if (
-        not name or "\x00" in name or name.startswith("/") or path.is_absolute()
-        or ".." in path.parts or drive
-    ):
-        raise HTTPException(400, voice_errors.UNSAFE_BACKUP)
-    return path
-
-
-def _library_samples(archive: zipfile.ZipFile, voice_ids: set[str]) -> dict[str, zipfile.ZipInfo]:
-    """Map each archive sample to its manifest voice; reject any other file."""
-    samples: dict[str, zipfile.ZipInfo] = {}
-    for info in archive.infolist():
-        path = _library_member(info)
-        if info.is_dir():
-            continue
-        if path.name == LIBRARY_MANIFEST and len(path.parts) == 1:
-            continue
-        parts = path.parts
-        if len(parts) == 1:
-            filename = parts[0]
-        elif len(parts) == 2 and parts[0] == "samples":
-            filename = parts[1]
-        else:
-            raise HTTPException(
-                400, voice_errors.MISMATCHED_BACKUP,
-            )
-        stem = Path(filename).stem
-        if (
-            Path(filename).suffix.lower() != ".mp3"
-            or not voice_clone.is_voice_id(stem)
-            or stem not in voice_ids
-        ):
-            raise HTTPException(
-                400, voice_errors.MISMATCHED_BACKUP,
-            )
-        if stem in samples:
-            raise HTTPException(400, voice_errors.DUPLICATE_SAMPLE)
-        samples[stem] = info
-    return samples
-
-
-def _copy_library_sample(archive: zipfile.ZipFile, info: zipfile.ZipInfo, target: Path) -> int:
-    limit = voice_clone.MAX_REFERENCE_BYTES
-    if info.file_size > limit:
-        raise HTTPException(413, voice_errors.BIG_SAMPLE)
-    size = 0
-    with archive.open(info) as reader, target.open("wb") as writer:
-        while chunk := reader.read(1024 * 1024):
-            size += len(chunk)
-            if size > limit:
-                raise HTTPException(413, voice_errors.BIG_SAMPLE)
-            writer.write(chunk)
-    return size
-
-
-def _sample_digest(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        while chunk := handle.read(1024 * 1024):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
-def _library_digests() -> set[str]:
-    """Fingerprints of the samples already in this library."""
-    digests: set[str] = set()
-    for row in voice_clone.list_clones():
-        try:
-            digests.add(_sample_digest(voice_clone.sample_path(row["voice_id"])))
-        except OSError:
-            continue
-    return digests
-
-
-def _restore_library(path: Path, work: Path) -> dict:
-    with zipfile.ZipFile(path) as archive:
-        infos = [info for info in archive.infolist() if not info.is_dir()]
-        for info in infos:
-            _library_member(info)
-        manifests = [info for info in infos if info.filename == LIBRARY_MANIFEST]
-        if len(manifests) != 1:
-            raise HTTPException(400, voice_errors.BAD_MANIFEST)
-        if manifests[0].file_size > LIBRARY_MANIFEST_BYTES:
-            raise _library_bad_manifest()
-        rows = _library_manifest(archive.read(manifests[0]))
-        samples = _library_samples(archive, {row["voice_id"] for row in rows})
-        limit = voice_clone.MAX_UPLOAD_BYTES
-        if sum(info.file_size for info in samples.values()) > limit:
-            raise HTTPException(413, voice_errors.BIG_BACKUP)
-        imported = 0
-        skipped = 0
-        # Restoring the same backup twice must not duplicate every voice: a
-        # sample already in the library is counted, not cloned again.
-        present = _library_digests()
-        already = 0
-        for row in rows:
-            info = samples.get(row["voice_id"])
-            if info is None:
-                skipped += 1
-                continue
-            sample = work / f"{row['voice_id']}.mp3"
-            if _copy_library_sample(archive, info, sample) == 0:
-                skipped += 1
-                continue
-            digest = _sample_digest(sample)
-            if digest in present:
-                already += 1
-                continue
-            try:
-                voice_clone.create_clone(
-                    sample,
-                    name=row["name"],
-                    source=row["source"],
-                    consent=True,
-                    language=row["language"],
-                    seconds=row["sample_seconds"],
-                )
-                imported += 1
-                present.add(digest)
-            except (OSError, voice_clone.CloneError):
-                skipped += 1
-    return {"imported": imported, "skipped": skipped, "already": already}
-
-
 @router.get("/api/voices/library/export")
 def export_library() -> Response:
     """Every cloned voice and its sample as a ZIP, built in memory."""
-    rows = voice_clone.list_clones()
-    voices: list[dict] = []
-    samples: list[tuple[str, bytes]] = []
-    for row in rows:
-        path = voice_clone.sample_path(row["voice_id"])
-        try:
-            raw = path.read_bytes()
-        except OSError:
-            continue
-        voices.append({
-            "voice_id": row["voice_id"],
-            "name": row.get("name") or "",
-            "language": row.get("language") or "",
-            "source": row.get("source") or "me",
-            "created": row.get("created") or 0,
-            "sample_seconds": row.get("sample_seconds") or 0,
-        })
-        samples.append((f"{row['voice_id']}.mp3", raw))
-    manifest = {
-        "version": LIBRARY_VERSION,
-        "exported_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "voices": voices,
-    }
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_STORED) as archive:
-        archive.writestr(
-            LIBRARY_MANIFEST, json.dumps(manifest, ensure_ascii=False, indent=1),
-        )
-        for name, raw in samples:
-            archive.writestr(name, raw)
+    content = voice_library.export_zip()
     filename = f"vibecut-voice-library-{datetime.now(timezone.utc):%Y%m%d-%H%M}.zip"
     return Response(
-        content=buffer.getvalue(),
+        content=content,
         media_type="application/zip",
         headers={
             "Content-Disposition": f'attachment; filename="{filename}"',
@@ -718,19 +518,13 @@ def import_library(
     work = _work_dir()
     try:
         path = work / "library.zip"
-        size = 0
-        with path.open("wb") as handle:
-            while chunk := file.file.read(1024 * 1024):
-                size += len(chunk)
-                if size > voice_clone.MAX_UPLOAD_BYTES:
-                    raise HTTPException(413, voice_errors.BIG_BACKUP)
-                handle.write(chunk)
+        size = _write_upload(file, path, voice_errors.BIG_BACKUP)
         if size == 0:
             raise HTTPException(400, voice_errors.EMPTY_FILE)
         if not zipfile.is_zipfile(path):
             raise HTTPException(400, voice_errors.UNREADABLE_BACKUP)
         try:
-            return _restore_library(path, work)
+            return voice_library.restore(path, work)
         except HTTPException:
             raise
         except (
@@ -754,13 +548,7 @@ def detect_language(request: Request, file: UploadFile = File(...)) -> dict:
         import audio
 
         raw = work / f"detect{suffix}"
-        size = 0
-        with raw.open("wb") as handle:
-            while chunk := file.file.read(1024 * 1024):
-                size += len(chunk)
-                if size > voice_clone.MAX_UPLOAD_BYTES:
-                    raise HTTPException(413, voice_errors.TOO_LARGE)
-                handle.write(chunk)
+        size = _write_upload(file, raw)
         if size == 0:
             raise HTTPException(400, voice_errors.EMPTY_FILE)
         wav = work / "detect.wav"
@@ -805,13 +593,7 @@ def upload_reference(request: Request, file: UploadFile = File(...)) -> dict:
     work = _work_dir()
     try:
         raw = work / f"reference{suffix}"
-        size = 0
-        with raw.open("wb") as handle:
-            while chunk := file.file.read(1024 * 1024):
-                size += len(chunk)
-                if size > voice_clone.MAX_UPLOAD_BYTES:
-                    raise HTTPException(413, voice_errors.TOO_LARGE)
-                handle.write(chunk)
+        size = _write_upload(file, raw)
         if size == 0:
             raise HTTPException(400, voice_errors.EMPTY_FILE)
         try:
@@ -980,13 +762,7 @@ def _clone_my_voice(
     work = _work_dir()
     try:
         raw = work / f"upload{suffix}"
-        size = 0
-        with raw.open("wb") as handle:
-            while chunk := file.file.read(1024 * 1024):
-                size += len(chunk)
-                if size > voice_clone.MAX_UPLOAD_BYTES:
-                    raise HTTPException(413, voice_errors.TOO_LARGE)
-                handle.write(chunk)
+        _write_upload(file, raw)
         sample = work / "sample.mp3"
         cleaned = False
         warning = ""
@@ -1409,9 +1185,9 @@ def _keep_preview(
     label: str, clone: str, cache, emotion: str = "", spoken: str = "",
     cache_emotion: str = "",
 ) -> None:
-    """History is a convenience: a failed copy never fails the preview."""
+    """Only return a successful preview after its library WAV is saved."""
     try:
-        voice_takes.record_preview(
+        saved = voice_takes.record_preview(
             path, engine=engine, voice=voice, text=text, rate=rate,
             language=language, label=label, clone=clone, emotion=emotion,
             cached=_cached_line(
@@ -1419,8 +1195,10 @@ def _keep_preview(
                 emotion=cache_emotion,
             ),
         )
-    except Exception:  # noqa: BLE001 - never break playback for history
-        pass
+    except OSError as exc:
+        raise HTTPException(507, "Could not save the preview. Check disk space and permissions.") from exc
+    if saved is None:
+        raise HTTPException(507, "Could not save the preview. Check disk space and permissions.")
 
 
 @router.get("/api/voices/clones/{voice_id}/persona")
@@ -1543,6 +1321,7 @@ def voice_catalog() -> dict:
         engines.append({
             "id": engine,
             "label": tts.engine_label(engine),
+            "model": voice_takes.generation_model(engine),
             "available": available,
             "local": engine in tts.LOCAL_ENGINES,
             "install": str(info.get("install") or ""),
@@ -1574,7 +1353,14 @@ def any_voice_sample(body: AnyVoiceSampleBody, request: Request) -> FileResponse
     language = str((record or {}).get("language") or "")
     cache = voice_clone.settings_store.DATA / "cache" / "voice"
     cache.mkdir(parents=True, exist_ok=True)
-    prepared = voice_tags.prepare(text, engine, body.emotion)
+    sample_text, expression = text, body.emotion
+    if engine == "minimax":
+        spans = list(voice_tags.minimax_spans(text, expression))
+        if len(spans) > 1:
+            raise HTTPException(400, "Use a HeyGen Voiceover for expression changes inside a line.")
+        if spans:
+            sample_text, expression = spans[0]
+    prepared = voice_tags.prepare(sample_text, engine, expression)
     try:
         path = audio.voice_sample(
             engine, body.voice, prepared["text"], cache, rate=rate,
@@ -1680,6 +1466,15 @@ def make_voiceover(body: VoiceoverBody, request: Request) -> dict:
     _guard(request)
     import tts
 
+    previous = None
+    if body.resume_take:
+        previous = voice_takes.get_take(body.resume_take)
+        if not previous or not previous.get("partial"):
+            raise HTTPException(409, "Choose a saved partial voiceover to continue.")
+        body = VoiceoverBody(**previous["settings"], task=body.task,
+                             voice_name=previous.get("voice_name") or "",
+                             clone=previous.get("clone_voice") or "",
+                             selfcheck=body.selfcheck)
     engine = str(body.engine or "").strip().lower()
     if engine not in tts.SYNTHESIZERS:
         raise HTTPException(
@@ -1707,12 +1502,13 @@ def make_voiceover(body: VoiceoverBody, request: Request) -> dict:
     voice_takes.set_progress(task, "running", "Preparing the lines", 0.0)
     try:
         result = voice_takes.create_voiceover(
+            previous=previous,
             text=body.text,
             engine=engine,
             voice=body.voice,
             rate=max(0.5, min(2.0, body.rate)),
             language=language,
-            label=body.label or " ".join(str(body.text or "").split())[:48],
+            voice_name=body.voice_name.strip()[:120],
             clone=clone,
             emotion=body.emotion,
             selfcheck=bool(body.selfcheck),

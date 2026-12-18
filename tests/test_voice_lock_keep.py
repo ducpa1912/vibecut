@@ -158,6 +158,6 @@ def test_both_pages_offer_lock_and_the_takes_list_offers_keep():
         assert "toggleLock" in text
     assert "export function lockClone" in clone
     assert "export function keepTakeOnVoice" in clone
-    assert "Keep take" in takes
+    assert "Pin voice settings" in takes
     assert "onKeepTake" in next_js
     assert "Use kept settings" in next_js

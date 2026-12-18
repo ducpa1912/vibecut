@@ -36,7 +36,6 @@ def store(tmp_path, monkeypatch):
 
     routes.VOICE_TASK_CANCELS.clear()
     yield tmp_path
-    voice_takes._VOICEOVER.release() if voice_takes._VOICEOVER.locked() else None
     routes.VOICE_TASK_CANCELS.clear()
 
 
@@ -187,12 +186,12 @@ def test_a_long_script_is_chunked_not_rejected(monkeypatch, tmp_path):
         voice_takes, "_concat",
         lambda parts, output: output.write_bytes(parts[0].read_bytes()),
     )
-    script = "A clear sentence for the voiceover. " * 400
+    script = "A clear sentence for the voiceover. " * 100
     take = voice_takes.create_voiceover(
         text=script, engine="say", voice="Samantha", selfcheck=False,
     )
-    assert len(take["chunks"]) == 400
-    assert len(calls) == 400
+    assert len(take["chunks"]) == 100
+    assert len(calls) == 100
     assert take["settings"]["text"] == script.strip()
 
 
@@ -247,7 +246,8 @@ def test_voiceover_cancel_and_one_at_a_time(api, monkeypatch):
     assert "No voiceover was made" in reply.json()["detail"]
     assert api.get("/api/voices/takes").json()["takes"] == []
 
-    assert voice_takes._VOICEOVER.acquire(blocking=False)
+    for _ in range(5):
+        assert voice_takes._VOICEOVER.acquire(blocking=False)
     try:
         busy = api.post("/api/voices/voiceovers", json={
             "engine": "say", "voice": "Samantha", "text": "One line.",
@@ -255,7 +255,8 @@ def test_voiceover_cancel_and_one_at_a_time(api, monkeypatch):
         assert busy.status_code == 409
         assert "already being made" in busy.json()["detail"]
     finally:
-        voice_takes._VOICEOVER.release()
+        for _ in range(5):
+            voice_takes._VOICEOVER.release()
 
 
 def test_a_failed_line_saves_the_finished_lines(monkeypatch, tmp_path):
@@ -288,6 +289,18 @@ def test_a_failed_line_saves_the_finished_lines(monkeypatch, tmp_path):
     assert "line 2" in take["selfcheck"]["note"]
     assert (tmp_path / "takes" / "audio" / f"{take['id']}.wav").is_file()
 
+    import app
+    reply = TestClient(app.app).post("/api/voices/voiceovers", json={
+        "resume_take": take["id"], "selfcheck": False,
+    })
+    assert reply.status_code == 200, reply.text
+    finished = reply.json()
+    assert finished["id"] != take["id"]
+    assert [chunk["text"] for chunk in finished["chunks"]] == [
+        "One clear line.", "Two clear lines.", "Three clear lines.",
+    ]
+    assert calls == ["One clear line.", "Two clear lines.", "Two clear lines.", "Three clear lines."]
+
 
 def test_a_first_line_failure_says_no_lines_were_saved(monkeypatch):
     def fake_sample(*args, **kwargs):
@@ -303,12 +316,9 @@ def test_a_first_line_failure_says_no_lines_were_saved(monkeypatch):
     assert "lines before it" not in message
 
 
-def test_voiceover_script_has_no_character_cap():
-    source = (ROOT / "voice_takes.py").read_text(encoding="utf-8")
-    page = (ROOT / "static" / "voice" / "next.js").read_text(encoding="utf-8")
-    assert "MAX_SCRIPT_CHARS" not in source
-    assert "MAX_SCRIPT" not in page
-    assert "no length limit" in page
+def test_voiceover_rejects_more_than_5000_characters():
+    with pytest.raises(voice_takes.TakeError, match="5,000"):
+        voice_takes.create_voiceover(text="a" * 5001, engine="say", voice="Samantha")
 
 
 def test_takes_can_be_downloaded_as_wav():
@@ -360,3 +370,30 @@ def test_cancel_stops_waiting_for_a_line_already_sent():
         timer.cancel()
     assert caught.value.status_code == 409
     assert time.monotonic() - started < 2.0
+
+
+def test_library_lists_more_than_two_hundred_local_files(tmp_path, monkeypatch):
+    directory = tmp_path / "audio"
+    directory.mkdir()
+    monkeypatch.setattr(voice_takes, "audio_dir", lambda: directory)
+    records = []
+    for index in range(205):
+        take_id = f"take_{index:024x}"
+        (directory / f"{take_id}.wav").touch()
+        records.append({"id": take_id, "kind": "preview", "created": index})
+    monkeypatch.setattr(voice_takes, "_read", lambda: records)
+    assert [take["id"] for take in voice_takes.list_takes()] == [
+        record["id"] for record in reversed(records)
+    ]
+
+
+def test_listing_preserves_a_saved_voiceover_label(store):
+    take_id = "take_" + "1" * 24
+    voice_takes.audio_dir().mkdir(parents=True, exist_ok=True)
+    (voice_takes.audio_dir() / f"{take_id}.wav").touch()
+    voice_takes._write([{
+        "id": take_id, "kind": "voiceover", "created": 123, "label": "My intro",
+    }])
+
+    assert voice_takes.list_takes()[0]["label"] == "My intro"
+    assert voice_takes._read()[0]["label"] == "My intro"
