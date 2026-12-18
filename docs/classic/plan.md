@@ -22,19 +22,9 @@ notices read their workflow routes.
 
 ## Product decisions
 
-### Platform capability, not “local only”
+### Universal editor and machine-aware AI
 
-“Local only” is a runtime mode, not the project identity.
-
-- macOS Apple Silicon: native on-device STT, transcript, TTS and vision where
-  available.
-- macOS Intel: native where available; cloud for missing native AI.
-- Windows / Linux: cloud for AI STT, transcript and TTS; local for render and
-  ffmpeg work.
-
-The UI says **On-device AI**, **Cloud AI**, or **Mixed AI** based on the active
-capability. It does not promise “local only” to every platform.
-See `docs/shared/platform-capabilities.md`.
+The [founder decision](design/assistant/direction-approved.md) supersedes native-first guidance for Classic. Every platform must support the same editing flow with local FFmpeg and configured online AI. Test a machine with no local models. STT, transcript generation and TTS are online-only on the founder’s older Intel Mac, even if the OS advertises a voice. Other machines may opt into compatible local engines. Use the [capability matrix](../shared/platform-capabilities.md) to distinguish intended routes from installed capabilities.
 
 ### Vietnamese is UI/UX, not forced translation
 

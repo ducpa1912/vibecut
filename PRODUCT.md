@@ -10,7 +10,13 @@ footage; the UI carries a plain responsibility notice.
 
 ## Provider routing policy
 
-Classic is online-first on Intel and Apple Silicon. Online processing is enabled by default for Clean, script rewriting and voice. Each operation prefers its configured, supported online route. HeyGen, OpenRouter, OpenCode Go and other API routes are considered per operation. An explicit offline setting takes precedence. Review-first still governs when Clean may render.
+Classic targets Intel and Apple Silicon Macs, Windows and Linux. **FFmpeg is the only processing engine that must run locally.** The baseline machine needs no local AI model, GPU or native speech service. Use configured, qualified online models by default for AI operations. Local AI is optional on capable machines.
+
+On the founder’s older Intel Mac, speech recognition (STT), transcript generation and text-to-speech (TTS) use online models exclusively. A detected system voice or installed model must never override that choice. If a route is unavailable, identify the affected task and offer Setup or retry. Manual editing and local FFmpeg operations stay available.
+
+An explicit on-device AI preference can restrict eligible tasks to local engines. It never forces installation or bypasses an online-only machine policy. If the two conflict, explain why the task is unavailable. Show the provider, data sent and possible cost before a remote request. Review-first governs rendering.
+
+This is the target policy approved on 13 December 2026. At baseline `5033b51`, Clean still uses local paths. Online Clean requires separate qualification.
 
 Settings notice: “Online processing is on by default. Depending on the task, Classic may send video, audio or script text to the selected provider. Provider charges may apply.”
 
@@ -50,9 +56,8 @@ first-timer must be able to say what will be removed before the render starts.
   the same layer data; the preview releases the model after one frame.
 - **Review before spend.** A scan prepares candidates. It does not render until
   the operator has reviewed them and pressed the clean action.
-- **On-device first.** Vision, speech and AI fill run locally where available.
-  Cloud AI is used only where a route is configured and a native engine is
-  absent.
+- **Portable editing.** Resolve AI per operation. Keep final FFmpeg assembly and encoding on the user's machine.
+
 - **Quiet dark interface.** One accent, one primary action, readable type at
   11 px minimum, and no decorative chrome.
 
@@ -162,11 +167,10 @@ Classic can prepare several files without rendering any of them.
 
 ## Platform
 
-Web app served by a local Python server. macOS is the primary target; Windows
-and Linux run the same UI with cloud AI where native engines are absent. The
-interface is English with a curated Vietnamese translation. Rendering, files
-and caches stay on the machine.
+The same browser editor connects to a local Python service across platforms. Files and caches live on the machine. AI requests may send selected inputs to a disclosed provider. The interface supports English and curated Vietnamese.
 
-Last updated: 2026-11-27. Clean workspace usability revision and review queue
+The [approved editor direction](docs/classic/design/assistant/direction-approved.md) combines guided review, optional detailed comparison and moment suggestions. Project-wide natural-language instructions produce reversible edits. Rendering requires explicit approval in the assisted flow.
+
+Historical release note, 2026-11-27. Clean workspace usability revision and review queue
 shipped as `77f708c` on `classic`. Founder clean-video acceptance is
 **PENDING**. `main` was not merged: the merge has 58 conflicts.

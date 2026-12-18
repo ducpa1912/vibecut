@@ -3,7 +3,22 @@
 VibeCut is not a “local only” product. Local AI is a capability of the machine,
 not a promise of the brand.
 
+## Classic routing policy · 13 December 2026
+
+For Classic, apply the [product policy](../../PRODUCT.md#provider-routing-policy) before consulting the availability examples below. FFmpeg is the sole mandatory local processing engine. The editor must support a machine with zero local AI engines.
+
+| Operation | Founder’s older Intel Mac | Other supported machines |
+|---|---|---|
+| STT and transcript generation | Online only | Online by default, local optional |
+| TTS and voice synthesis | Online only, including previews | Online by default, local optional |
+| Other AI | Prefer qualified online routes | Prefer qualified online routes |
+| FFmpeg assembly and encoding | Local | Local |
+
+Determine eligibility per operation and machine profile. Hardware detection alone cannot select a route. A saved local speech preference on the older Mac must surface a configuration conflict before dispatch. Never silently switch an explicitly local request to a paid provider. Show the actual route and availability per task. A stored API key alone proves neither readiness nor use.
+
 ## Capability matrix
+
+These examples describe possible engines across VibeCut products. Classic routing takes precedence over engine availability.
 
 | Capability | macOS Apple Silicon | macOS Intel | Windows / Linux |
 |---|---|---|---|
@@ -17,7 +32,7 @@ not a promise of the brand.
 “Local only” is a mode that can be offered on a Mac with the required native
 engines. It is not the default claim for Intel Macs, Windows or Linux.
 
-## UI labels
+## UI labels for general capability reporting
 
 Use capability-aware labels, not a universal “Local by default”:
 
@@ -28,7 +43,7 @@ Use capability-aware labels, not a universal “Local by default”:
 The label must have a tooltip or nearby detail that names the capabilities.
 Do not say “local” when a cloud route can run.
 
-## Setup
+## Setup examples for a native-capable machine
 
 Setup shows one row per capability:
 
@@ -54,6 +69,9 @@ route, or shows “not configured” with the Setup action.
 
 Add a capability snapshot to the server health/settings payload and test these
 profiles:
+
+- Classic on the older Intel Mac with a detected system voice. Verify online-only STT, transcript and TTS, including missing credentials, timeout and explicit offline conflicts. No native fallback.
+- Classic with only FFmpeg and configured cloud AI on each OS. Exercise speech, transcript generation and local export without installing models.
 
 - Apple Silicon with native STT/TTS/vision.
 - Intel Mac with native vision and `say`, cloud Kokoro or another TTS route.
